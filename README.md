@@ -1,3 +1,5 @@
+<img src="docs/icon.png" width="96" alt="">
+
 # Peek
 
 [简体中文](README.zh-CN.md)
