@@ -52,7 +52,7 @@ final class Canvas {
             image.contents = nil
         case .picture(let picture):
             size = CGSize(width: 1000 * picture.aspect, height: 1000)
-            put(picture.surface, crop: picture.crop)
+            put(picture.surface, crop: picture.crop, turn: picture.turn)
         case .still(let still):
             size = CGSize(width: still.width, height: still.height)
             put(still, crop: CGRect(x: 0, y: 0, width: 1, height: 1))
@@ -63,12 +63,14 @@ final class Canvas {
         content = new
     }
 
-    private func put(_ contents: Any?, crop: CGRect) {
+    private func put(_ contents: Any?, crop: CGRect, turn: Turn = .none) {
         hosts.forEach { $0.removeFromSuperlayer() }
         hosts = []
         image.contents = contents
         image.contentsRect = crop
-        image.frame = CGRect(origin: .zero, size: size)
+        image.bounds.size = turn.isSideways ? CGSize(width: size.height, height: size.width) : size
+        image.position = CGPoint(x: size.width / 2, y: size.height / 2)
+        image.setAffineTransform(CGAffineTransform(rotationAngle: -Double(turn.rawValue) * .pi / 2))
         if image.superlayer == nil { layer.addSublayer(image) }
     }
 

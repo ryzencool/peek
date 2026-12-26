@@ -3,7 +3,8 @@ import Foundation
 /// What the `peek` command and the helper in a tested app say: a JSON
 /// message a datagram (`cli/src/wire.rs`, `cli/agent/helper.m`).
 nonisolated enum Message: Equatable, Sendable {
-    case run(Int32, title: String, folder: String)
+    /// `device` is the one it names, or empty for one it does not.
+    case run(Int32, title: String, folder: String, device: String? = nil)
     case end(Int32, code: Int32, why: String?)
     case app(run: Int32, pid: Int32, title: String, front: Bool, Scene)
     /// Its windows changed.
@@ -19,7 +20,7 @@ nonisolated enum Message: Equatable, Sendable {
         switch m["kind"] as? String {
         case "run":
             guard let run = number("run") else { return nil }
-            self = .run(run, title: title, folder: m["folder"] as? String ?? "")
+            self = .run(run, title: title, folder: m["folder"] as? String ?? "", device: m["device"] as? String)
         case "end":
             guard let run = number("run"), let code = number("code") else { return nil }
             self = .end(run, code: code, why: m["why"] as? String)

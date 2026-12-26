@@ -261,3 +261,105 @@ nonisolated let scene = Scene(try? JSONSerialization.jsonObject(with: Data(windo
         #expect(!Start(getpid()).arguments.isEmpty)
     }
 }
+
+private let phone = Device(id: "A1", name: "Phone"), tablet = Device(id: "B2", name: "Tablet")
+
+@Suite struct DeviceTests {
+    @Test func aDeviceInUseHasASessionUntilItIsLeft() {
+        var s = Sessions()
+        s.use([phone], busy: [])
+        #expect(s.main?.device == "A1" && s.main?.title == "Phone" && s.all[0].run == 0)
+        s.use([phone], busy: ["A1"])
+        #expect(s.all.count == 1)
+        s.setFront(s.all[0].id, true)
+        s.use([], busy: [])
+        #expect(s.all.count == 1, "not out of the person's hands")
+        s.setFront(s.all[0].id, false)
+        s.use([], busy: [])
+        #expect(s.all.isEmpty)
+    }
+
+    @Test func aRunTakesTheDeviceItNamesAsItIs() {
+        var s = Sessions()
+        s.use([phone, tablet], busy: [])
+        let id = s.all[1].id
+        s.hear(.run(9, title: "app · buy", folder: "/app", device: "tablet"))
+        s.use([phone, tablet], busy: ["A1"])
+        #expect(s.all.count == 2 && s.all[1].id == id && s.all[1].run == 9 && s.all[1].title == "app · buy")
+        s.hear(.end(9, code: 1, why: "no such element"))
+        #expect(s.all[1].phase == .failed("no such element") && s.all[1].device == "B2")
+        // Used again, it has a picture of its own beside how the run left it.
+        s.use([phone, tablet], busy: [])
+        #expect(s.all.count == 3)
+    }
+
+    @Test func aRunThatNamesNoneTakesTheOnlyBusyOne() {
+        var s = Sessions()
+        s.hear(.run(9, title: "app · buy", folder: "/app", device: ""))
+        s.use([phone, tablet], busy: ["A1", "B2"])
+        #expect(s.all.first { $0.run == 9 }?.source == nil, "it could be either")
+        s.use([phone, tablet], busy: ["B2"])
+        #expect(s.all.first { $0.run == 9 }?.device == "B2" && s.all.count == 2)
+        // One that drives no device takes none.
+        s.hear(.run(10, title: "app · form", folder: "/app"))
+        s.use([phone, tablet], busy: ["A1"])
+        #expect(s.all.first { $0.run == 10 }?.source == nil)
+    }
+
+    @Test func aDeviceIsShownWhileItIsUsed() {
+        var uses = Uses()
+        let start = Date(timeIntervalSince1970: 1000)
+        let ids = { (last: Double, now: Double, busy: Bool) in
+            uses.shown([.init(id: "A1", last: start + last, busy: busy)], at: start + now).map(\.id)
+        }
+        #expect(ids(0, 10, false) == ["A1"])
+        #expect(ids(0, 1000, false) == [])
+        #expect(ids(0, 1000, true) == ["A1"])
+        uses.close("A1")
+        #expect(uses.shown([.init(id: "A1", last: start + 5, busy: true)], at: start + 6).isEmpty)
+        // Left alone, then used again.
+        #expect(uses.shown([.init(id: "A1", last: start + 5, busy: false)], at: start + 500).isEmpty)
+        #expect(uses.shown([.init(id: "A1", last: start + 600, busy: false)], at: start + 601).count == 1)
+        // What a run did last is not a new use; what comes after it is.
+        uses.end("A1", at: start + 700)
+        #expect(uses.shown([.init(id: "A1", last: start + 700.5, busy: false)], at: start + 702).isEmpty)
+        #expect(uses.shown([.init(id: "A1", last: start + 705, busy: false)], at: start + 706).count == 1)
+        uses.keep("A1")
+        #expect(uses.shown([.init(id: "A1", last: start, busy: false)], at: start + 9999).count == 1)
+    }
+
+    @Test func argentSaysWhatItHas() {
+        let uses = Argent.uses(["devices": [
+            ["id": "A1", "platform": "ios", "lastUsedAt": 5000.0, "busy": true],
+            ["id": "macos-app-x", "platform": "macos", "lastUsedAt": 5000.0, "busy": false],
+        ]])
+        #expect(uses == [.init(id: "A1", last: Date(timeIntervalSince1970: 5), busy: true)])
+        #expect(Argent.open(["services": [
+            "SimulatorServer:A1": ["state": "RUNNING"], "SimulatorServer:B2": ["state": "ERROR"],
+            "AXService:C3": ["state": "RUNNING"], "ChromiumCdp:chromium-cdp-9222": ["state": "RUNNING"],
+        ]]) == ["a1", "chromium-cdp-9222"])
+        let m: [String: Any] = [
+            "udid": "FEF31C32-6777-426A-AD98-F0F31F263155", "streamUrl": "http://127.0.0.1:5/stream.mjpeg?screen=3",
+            "wsUrl": "ws://127.0.0.1:5/ws", "foldable": true, "activeScreen": 3,
+        ]
+        #expect(Argent.link(m)?.kind == .ios && Argent.link(m)?.panel == 3)
+        #expect(Argent.link(m.merging(["udid": "emulator-5554"]) { $1 })?.kind == .android)
+        #expect(Argent.link(m.merging(["wsUrl": "ws://elsewhere.com/ws"]) { $1 }) == nil, "only this Mac")
+    }
+
+    @Test func aTurnedScreenIsTouchedWhereItShows() {
+        // The upper left corner as it is read.
+        let corner = CGPoint(x: 0, y: 0)
+        #expect(Turn.none.onScreen(corner) == corner)
+        #expect(Turn.right.onScreen(corner) == CGPoint(x: 0, y: 1) && Turn.right.lowerEdge == "right")
+        #expect(Turn.left.onScreen(corner) == CGPoint(x: 1, y: 0) && Turn.left.lowerEdge == "left")
+        #expect(Argent.turn(["uiOrientation": "landscapeLeft"]) == .right && Argent.turn([:]) == nil)
+    }
+
+    @Test func keysAreNamedAsDevicesDo() {
+        #expect(Key(code: 0, characters: "a").usage == 4 && Key(code: 6).usage == 29)
+        #expect(Key(code: 29).usage == 39 && Key(code: 36).usage == 40 && Key(code: 82).usage == 98)
+        #expect(Key(code: 0, characters: "a").text == "a" && Key(code: 51, characters: "\u{7f}").name == "Backspace")
+        #expect(Key(code: 122, characters: "\u{F704}").name == nil)
+    }
+}

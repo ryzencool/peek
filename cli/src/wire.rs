@@ -20,9 +20,10 @@ pub fn dir() -> PathBuf {
     )
 }
 
-/// A command started; `run` is its `peek` process.
-pub fn run(run: u32, title: &str, folder: &Path) -> Value {
-    json!({ "kind": "run", "run": run, "title": title, "folder": folder.to_string_lossy() })
+/// A command started; `run` is its `peek` process, `device` what it drives:
+/// empty for one it does not name.
+pub fn run(run: u32, title: &str, folder: &Path, device: Option<&str>) -> Value {
+    json!({ "kind": "run", "run": run, "title": title, "folder": folder.to_string_lossy(), "device": device })
 }
 
 /// It ended, with 128 and the signal when stopped by one; `why` it failed,
@@ -48,7 +49,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         assert!(tell(&dir, &end(1, 0, None)).is_err(), "nobody listens");
         let peek = UnixDatagram::bind(dir.join("peek.sock")).unwrap();
-        let sent = run(7, "计数", Path::new("/x"));
+        let sent = run(7, "计数", Path::new("/x"), None);
         tell(&dir, &sent).unwrap();
         let mut buffer = [0; 4096];
         let size = peek.recv(&mut buffer).unwrap();

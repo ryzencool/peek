@@ -2,6 +2,7 @@
 # Peek from one end to the other, off screen. Pictures go to build/e2e.
 # A scenario run by itself (scripts/e2e.sh one) has the tested app in them,
 # for which the terminal needs the permission to record the screen.
+# `scripts/e2e.sh argent` looks at the devices the real Argent has open.
 set -eu
 cd "$(dirname "$0")/.."
 mkdir -p build
@@ -13,10 +14,11 @@ binary="$(swift build --show-bin-path)/PeekE2E"
 export PEEK_HIDDEN=1 PEEK_NO_ACTIVATE=1 PEEK_WORDS="$PWD/app/Resources/zh-Hans.lproj"
 
 run() {
-    PEEK_DIR=$(mktemp -d /tmp/pk.XXXXXX) "$binary" "$command" "$PWD/app/E2E/toy" "$PWD/build/e2e" "$1" > "build/e2e/$1.txt" 2>&1
+    [ "$1" = argent ] && argent=$HOME/.argent || argent=$(mktemp -d /tmp/pk.XXXXXX)
+    PEEK_DIR=$(mktemp -d /tmp/pk.XXXXXX) ARGENT_HOME_DIR=$argent "$binary" "$command" "$PWD/app/E2E/toy" "$PWD/build/e2e" "$1" > "build/e2e/$1.txt" 2>&1
 }
 [ $# = 1 ] && export PEEK_LIVE=1
-scenarios=${*:-one many failure recorded}
+scenarios=${*:-one many failure recorded device}
 for scenario in $scenarios; do run "$scenario" & done
 wait
 bad=0

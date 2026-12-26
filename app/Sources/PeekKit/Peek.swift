@@ -18,6 +18,8 @@ public final class Peek: NSObject, NSApplicationDelegate {
     let wire: Wire
     private lazy var status = StatusMenu(self)
     private var watcher: Watcher?
+    /// The tools whose devices are watched.
+    let tools: [DeviceTool]
     private var shortcut: Shortcut?
     /// Ends of processes: a killed test says nothing.
     private var ends: [Int32: DispatchSourceProcess] = [:]
@@ -31,8 +33,9 @@ public final class Peek: NSObject, NSApplicationDelegate {
 
     var isHidden = false { didSet { refresh() } }
 
-    init(wire: Wire = Wire(), defaults: UserDefaults = .standard) {
+    init(wire: Wire = Wire(), tools: [DeviceTool] = [Argent()], defaults: UserDefaults = .standard) {
         self.wire = wire
+        self.tools = tools
         stage = Stage(defaults: defaults)
         super.init()
         stage.come = { [weak self] in self?.pressed($0) }
@@ -43,12 +46,15 @@ public final class Peek: NSObject, NSApplicationDelegate {
         stage.close = { [weak self] id in
             guard let self else { return }
             if self.sessions[id]?.front == true { self.back(id) }
-            self.sessions.close(id)
-            self.refresh()
+            self.close(id)
         }
         stage.hovered = { [weak self] id, on in if !on { self?.farewell(id) } }
         stage.menu = { [weak self] in self?.status.menu(for: $0) ?? NSMenu() }
         stage.rested = { [weak self] in self?.stream() }
+        hands.left = { [weak self] in
+            guard let self, let id = self.hands.session else { return }
+            self.back(id)
+        }
     }
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
@@ -75,6 +81,10 @@ public final class Peek: NSObject, NSApplicationDelegate {
     func start() -> Bool {
         guard wire.listen({ [weak self] in self?.hear($0) }) else { return false }
         wire.greet()
+        for (i, tool) in tools.enumerated() {
+            tool.told = { [weak self] devices, uses in self?.told(i, devices, uses) }
+            tool.start()
+        }
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(activated), name: NSWorkspace.didActivateApplicationNotification, object: nil)
         return true
@@ -86,9 +96,11 @@ public final class Peek: NSObject, NSApplicationDelegate {
 
     func hear(_ message: Message) {
         heard?(message)
+        var device: String?
+        if case .end(let run, _, _) = message { device = sessions.all.first { $0.run == run }?.device }
         sessions.hear(message)
         switch message {
-        case .run(let run, _, _): expectEnd(of: run)
+        case .run(let run, _, _, _): expectEnd(of: run)
         case .app(let run, let pid, _, _, let scene):
             if run != 0 { expectEnd(of: run) }
             expectEnd(of: pid)
@@ -99,9 +111,64 @@ public final class Peek: NSObject, NSApplicationDelegate {
             return
         case .front(let pid, let front):
             if front { arrived(pid) } else { left(pid) }
-        case .end: break
+        case .end:
+            if let device { uses.end(device, at: .now) }
         }
         refresh()
+    }
+
+    // MARK: Devices
+
+    private var uses = Uses()
+    /// What each tool said last.
+    private var devices: [Int: (all: [Device], uses: [Uses.Use])] = [:]
+    /// Those something was done on both now and when last told: a run's, not
+    /// the short touch of an agent.
+    private var steady: Set<String> = []
+    private var busy: Set<String> = []
+    /// The device in the person's hands.
+    let hands = DeviceWindow()
+
+    /// Every device that could be shown.
+    var allDevices: [Device] { devices.keys.sorted().flatMap { devices[$0]!.all } }
+
+    private func told(_ tool: Int, _ all: [Device], _ now: [Uses.Use]) {
+        devices[tool] = (all, now)
+        let last = busy
+        busy = Set(devices.values.flatMap(\.uses).filter(\.busy).map(\.id))
+        steady = busy.intersection(last)
+        useDevices()
+    }
+
+    private func useDevices() {
+        let before = sessions.all
+        let ids = Set(uses.shown(devices.values.flatMap(\.uses), at: .now).map(\.id))
+        sessions.use(allDevices.filter { ids.contains($0.id) }, busy: steady)
+        if sessions.all != before { refresh() }
+    }
+
+    /// A device, chosen from the menu.
+    func watch(_ device: Device) {
+        uses.keep(device.id)
+        useDevices()
+        if let session = sessions.all.first(where: { $0.device == device.id }) { sessions.choose(session.id) }
+        refresh()
+    }
+
+    private func close(_ id: Int) {
+        // One that ended has left its device already.
+        if let session = sessions[id], session.phase == .running, let device = session.device { uses.close(device) }
+        sessions.close(id)
+        refresh()
+    }
+
+    private func feed(for source: Source) -> Feed {
+        switch source {
+        case .app(let pid): return Mirror(pid: pid)
+        case .device(let id):
+            let tool = devices.first { $0.value.all.contains { $0.id == id } }.map { tools[$0.key] }
+            return DeviceFeed(id: id, tool: tool ?? tools[0])
+        }
     }
 
     /// Any app, chosen from the menu or found by the watcher.
@@ -148,18 +215,18 @@ public final class Peek: NSObject, NSApplicationDelegate {
 
     func refresh() {
         let all = sessions.all
-        let shown = isHidden ? [] : all.filter { $0.pid != nil || stage[$0.id]?.hasPicture == true }
+        let shown = isHidden ? [] : all.filter { $0.source != nil || stage[$0.id]?.hasPicture == true }
         stage.show(shown.map(\.id), main: shown.contains { $0.id == sessions.main?.id } ? sessions.main?.id : shown.first?.id)
         for session in shown {
             guard let tile = stage[session.id] else { continue }
             let model = tile.model
             if model.title != session.title { model.title = session.title }
             if model.phase != session.phase { model.phase = session.phase }
-            let comes = session.phase == .running && session.pid != nil && canCome(session)
+            let comes = session.phase == .running && canCome(session)
             if model.comes != comes { model.comes = comes }
             if session.front != model.front, flight == nil { tile.setFront(session.front) }
             if let pid = session.pid, let scene = scenes[pid] { tile.show(.scene(scene)) }
-            let face: TileModel.Face = allowed || tile.hasPicture || session.helped ? .picture : .permission
+            let face: TileModel.Face = allowed || tile.hasPicture || session.helped || session.pid == nil ? .picture : .permission
             if model.face != face { model.face = face }
             if face == .permission { ask() }
         }
@@ -168,6 +235,8 @@ public final class Peek: NSObject, NSApplicationDelegate {
         if stage.bar.model.tabs != tabs { stage.bar.model.tabs = tabs }
         if stage.bar.model.selected != stage.current?.id { stage.bar.model.selected = stage.current?.id }
         for tile in stage.tiles where tile.model.tabbed != (tabs.count > 1) { tile.model.tabbed = tabs.count > 1 }
+        // Over, or gone, while it was held.
+        if let id = hands.session, sessions[id]?.front != true, returning != id { hands.close() }
         for session in all where session.phase == .passed && leaving[session.id] == nil { farewell(session.id) }
         for (id, task) in leaving where sessions[id]?.phase != .passed {
             task.cancel()
@@ -178,33 +247,38 @@ public final class Peek: NSObject, NSApplicationDelegate {
         status.update()
     }
 
-    /// Apps without the helper are recorded: as large as it is shown,
-    /// and only the one that is.
+    /// Apps without the helper are recorded, and devices' screens read: as
+    /// large as it is shown, and only the one that is. How a run left its
+    /// device stays.
     private func stream() {
         for session in sessions.all {
             guard let tile = stage[session.id] else { continue }
-            guard !session.helped, let pid = session.pid, allowed, !session.front,
-                !tile.hasPicture || tile === stage.current && !stage.place.isTucked
+            let isDevice = session.device != nil
+            guard !session.helped, let source = session.source, isDevice ? session.phase == .running : allowed && !session.front,
+                !tile.hasPicture || session.front || tile === stage.current && !stage.place.isTucked
             else {
-                tile.mirror?.stop()
-                if tile.mirror?.pid != session.pid { tile.mirror = nil }
+                tile.feed?.stop()
+                if tile.feed?.source != session.source { tile.feed = nil }
                 continue
             }
-            if tile.mirror?.pid != pid {
+            if tile.feed?.source != source {
                 // The last picture stays until the new app has one.
-                tile.mirror?.stop()
-                let mirror = Mirror(pid: pid)
-                mirror.show = { [weak self, weak tile] picture in
+                tile.feed?.stop()
+                let feed = feed(for: source)
+                feed.show = { [weak self, weak tile] picture in
                     guard let self, let tile else { return }
                     let new = !tile.hasPicture || abs(tile.aspect / picture.aspect - 1) > 0.005
                     tile.show(.picture(picture))
+                    if self.hands.session == session.id {
+                        self.hands.show(.picture(picture), at: self.stage.handsFrame(tile))
+                    }
                     if new { self.refresh() }
                 }
-                mirror.stopped = { [weak self] in self?.stage.close?(session.id) }
-                tile.mirror = mirror
+                feed.stopped = { [weak self] in self?.stage.close?(session.id) }
+                tile.feed = feed
             }
             let width = tile.hasPicture ? tile.rect.target.width : Layout.size * 1.3
-            tile.mirror?.start(width: width * 2, rate: 60)
+            tile.feed?.start(width: width * 2, rate: 60)
         }
     }
 
@@ -257,7 +331,7 @@ public final class Peek: NSObject, NSApplicationDelegate {
     private var active: Int32?
 
     private func canCome(_ session: Session) -> Bool {
-        guard let pid = session.pid else { return false }
+        guard let pid = session.pid else { return session.device != nil }
         return session.helped || NSRunningApplication(processIdentifier: pid)?.activationPolicy != .prohibited
     }
 
@@ -267,17 +341,17 @@ public final class Peek: NSObject, NSApplicationDelegate {
         if tile.model.face == .permission { return requestPermission() }
         guard session.phase == .running else {
             // Over: a click puts it away.
-            sessions.close(id)
-            return refresh()
+            return close(id)
         }
         if session.front || tile.model.front { back(id) } else { front(id) }
     }
 
     func front(_ id: Int) {
-        guard flight == nil, let session = sessions[id], let pid = session.pid, canCome(session),
+        guard flight == nil, let session = sessions[id], canCome(session),
             let tile = stage[id], !tile.model.front
         else { return }
         if let other = sessions.all.first(where: { $0.front && $0.id != id }) { back(other.id) }
+        guard let pid = session.pid else { return take(id, tile) }
         let now = Front.now
         if let now, now != pid, now != getpid() { before = now }
         let from = tile.rect.rect
@@ -291,7 +365,7 @@ public final class Peek: NSObject, NSApplicationDelegate {
             }
         }
         guard !stage.reduceMotion, let content = tile.view.picture.canvas.content,
-            let window = scenes[pid]?.frame ?? tile.mirror?.frame
+            let window = scenes[pid]?.frame ?? tile.feed?.frame
         else {
             tile.setFront(true)
             stage.arrange()
@@ -308,6 +382,31 @@ public final class Peek: NSObject, NSApplicationDelegate {
             try? await Task.sleep(for: .seconds(Flight.time * 0.8))
             order()
         }
+    }
+
+    /// A device's screen comes to the person's hands: in a window of Peek's
+    /// own, wherever else the device is shown.
+    private func take(_ id: Int, _ tile: Tile) {
+        guard let feed = tile.feed as? DeviceFeed, let content = tile.view.picture.canvas.content else { return }
+        sessions.setFront(id, true)
+        let window = stage.handsFrame(tile)
+        let land = { [weak self] in
+            guard let self else { return }
+            // It may have ended on the way.
+            if self.sessions[id]?.front == true {
+                self.hands.open(id, feed, tile.view.picture.canvas.content ?? content, at: self.stage.handsFrame(tile))
+            }
+            self.finish()
+        }
+        guard !stage.reduceMotion else {
+            tile.setFront(true)
+            stage.arrange()
+            return land()
+        }
+        tile.flying = true
+        flight = Flight(content, from: tile.rect.rect, to: window, radius: (Chrome.radius, DeviceWindow.radius), landed: land)
+        tile.setFront(true)
+        stage.arrange()
     }
 
     private var isLanded = false
@@ -348,7 +447,7 @@ public final class Peek: NSObject, NSApplicationDelegate {
     private var returning: Int?
 
     func back(_ id: Int) {
-        guard returning == nil, let session = sessions[id], let pid = session.pid, let tile = stage[id] else { return }
+        guard returning == nil, let session = sessions[id], let source = session.source, let tile = stage[id] else { return }
         flight?.end(fade: 0.08)
         flight = nil
         returning = id
@@ -356,15 +455,15 @@ public final class Peek: NSObject, NSApplicationDelegate {
         let done = { [weak self] in
             guard let self else { return }
             self.returning = nil
-            self.sessions.hear(.front(pid: pid, false))
+            self.sessions.setFront(id, false)
             tile.flying = false
             self.refresh()
         }
         // The picture leaves from over the window, which goes under it.
         if !stage.reduceMotion, stage[id] === tile, let content = tile.view.picture.canvas.content,
-            let window = scenes[pid]?.frame ?? tile.mirror?.frame
+            let window = session.pid.flatMap({ scenes[$0]?.frame }) ?? tile.feed?.frame ?? (hands.session == nil ? nil : hands.frame)
         {
-            flight = Flight(content, from: window, to: stage.home(tile), radius: (12, Chrome.radius)) { [weak self] in
+            flight = Flight(content, from: window, to: stage.home(tile), radius: (session.pid == nil ? DeviceWindow.radius : 12, Chrome.radius)) { [weak self] in
                 done()
                 self?.flight?.end(fade: 0.06)
                 self?.flight = nil
@@ -376,6 +475,8 @@ public final class Peek: NSObject, NSApplicationDelegate {
             tile.setFront(false)
             done()
         }
+        // The keyboard is with the app that had it.
+        guard case .app(let pid) = source else { return hands.close() }
         if session.helped {
             wire.tell(pid, .back(before ?? 0))
         } else {

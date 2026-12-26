@@ -1,6 +1,11 @@
 import Foundation
 
-/// A run being watched, or an app on its own.
+/// What a session is a picture of.
+nonisolated enum Source: Hashable {
+    case app(Int32), device(String)
+}
+
+/// A run being watched, or an app or a device on its own.
 nonisolated struct Session: Identifiable, Equatable {
     enum Phase: Equatable {
         case running, passed
@@ -11,14 +16,21 @@ nonisolated struct Session: Identifiable, Equatable {
     /// The same test run again takes the place of its last run.
     let key: String
     var title: String
-    /// Its `peek` process; 0 for an app started otherwise.
+    /// Its `peek` process; 0 for what was started otherwise.
     var run: Int32
-    /// The app it tests now; a test opens one after another.
-    var pid: Int32?
+    /// The app it tests now, or the device it drives; a test opens one app
+    /// after another.
+    var source: Source?
+    /// The device its command names, before that is seen; empty when it
+    /// drives one without saying which.
+    var wants: String?
     var phase = Phase.running
     /// Whether the app has the helper, and comes forward from inside.
     var helped = false
     var front = false
+
+    var pid: Int32? { if case .app(let pid) = source { pid } else { nil } }
+    var device: String? { if case .device(let id) = source { id } else { nil } }
 }
 
 /// What is told by the command and the apps, as a list of sessions.
@@ -37,7 +49,7 @@ nonisolated struct Sessions {
 
     private mutating func settle() {
         guard chosen.flatMap({ self[$0] }) == nil else { return }
-        let seen = all.filter { $0.pid != nil || $0.phase != .running }
+        let seen = all.filter { $0.source != nil || $0.phase != .running }
         chosen = (seen.first { $0.phase == .running } ?? seen.last)?.id
     }
 
@@ -60,8 +72,8 @@ nonisolated struct Sessions {
     mutating func hear(_ message: Message) {
         defer { settle() }
         switch message {
-        case .run(let run, let title, let folder):
-            start(key: folder + "\n" + title, title: title, run: run)
+        case .run(let run, let title, let folder, let device):
+            start(key: folder + "\n" + title, title: title, run: run, wants: device)
         case .end(let run, let code, let why):
             closed.remove(run)
             // Stopped, not over.
@@ -89,11 +101,11 @@ nonisolated struct Sessions {
         guard !all.contains(where: { $0.pid == pid }) else { return }
         if run == 0 {
             start(key: "app\n" + title, title: title, run: 0)
-            all[all.count - 1].pid = pid
+            all[all.count - 1].source = .app(pid)
             all[all.count - 1].helped = helped
         } else {
             change({ $0.run == run }) {
-                $0.pid = pid
+                $0.source = .app(pid)
                 $0.helped = helped
                 $0.front = false
             }
@@ -101,23 +113,68 @@ nonisolated struct Sessions {
         if let session = all.first(where: { $0.pid == pid }) { opened(session) }
     }
 
+    /// The devices tools use now: each has a session, a run's that drives it
+    /// or one of its own, which goes when it is not used any more. `busy` are
+    /// those something is being done on.
+    mutating func use(_ devices: [Device], busy: Set<String>) {
+        defer { settle() }
+        all.removeAll { session in
+            session.run == 0 && !session.front && session.device.map { id in !devices.contains { $0.id == id } } ?? false
+        }
+        let driven = { (all: [Session], id: String) in
+            all.contains { $0.run != 0 && $0.phase == .running && $0.source == .device(id) }
+        }
+        // One nobody else's run drives, and the only one: a guess between two
+        // would show the wrong one.
+        let free = devices.filter { busy.contains($0.id) && !driven(all, $0.id) }
+        for device in devices where !driven(all, device.id) {
+            let own = all.firstIndex { $0.run == 0 && $0.source == .device(device.id) }
+            let run = all.firstIndex {
+                guard $0.phase == .running, $0.source == nil, let wants = $0.wants else { return false }
+                return wants.isEmpty ? free.count == 1 && free[0].id == device.id : device.answers(to: wants)
+            }
+            if let run, let own {
+                // It is shown already: the run takes it as it is.
+                let taken = all[run]
+                all[own] = Session(
+                    id: all[own].id, key: taken.key, title: taken.title, run: taken.run,
+                    source: all[own].source, wants: taken.wants, front: all[own].front)
+                all.remove(at: run)
+            } else if let run {
+                all[run].source = .device(device.id)
+                opened(all[run])
+            } else if let own {
+                all[own].title = device.name
+            } else {
+                start(key: "device\n" + device.id, title: device.name, run: 0)
+                all[all.count - 1].source = .device(device.id)
+                opened(all[all.count - 1])
+            }
+        }
+    }
+
+    /// Peek itself brings a device to the front, and back.
+    mutating func setFront(_ id: Int, _ front: Bool) {
+        change({ $0.id == id }) { $0.front = front }
+    }
+
     /// A process ended: a run without a word of how, or an app.
     mutating func ended(_ process: Int32) {
         defer { settle() }
         all.removeAll { $0.run == process && $0.phase == .running || $0.run == 0 && $0.pid == process }
         change({ $0.pid == process }) {
-            $0.pid = nil
+            $0.source = nil
             $0.front = false
         }
         closed.remove(process)
     }
 
-    private mutating func start(key: String, title: String, run: Int32) {
+    private mutating func start(key: String, title: String, run: Int32, wants: String? = nil) {
         // In place of the last run of the same, once that is over.
         if let at = all.firstIndex(where: { $0.key == key && $0.phase != .running }) {
-            all[at] = Session(id: all[at].id, key: key, title: title, run: run)
+            all[at] = Session(id: all[at].id, key: key, title: title, run: run, wants: wants)
         } else {
-            all.append(Session(id: next, key: key, title: title, run: run))
+            all.append(Session(id: next, key: key, title: title, run: run, wants: wants))
             next += 1
         }
     }

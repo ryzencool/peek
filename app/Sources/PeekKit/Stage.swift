@@ -87,6 +87,9 @@ final class Stage: NSObject {
         Layout.main(Layout.picture(aspect: tile.aspect, size: size, within: area), at: place, in: room(top: place.isTop))
     }
 
+    /// Where `tile`'s device is, in the person's hands.
+    func handsFrame(_ tile: Tile) -> CGRect { Layout.device(aspect: tile.aspect, in: area) }
+
     /// Sends the picture to its place, or to `held`, where the mouse has it.
     func arrange(held: CGRect? = nil) {
         guard let tile = current else {

@@ -71,6 +71,15 @@ nonisolated enum Layout {
         return CGRect(x: x.rounded(), y: y.rounded(), width: size.width, height: size.height)
     }
 
+    /// A device in the person's hands: in the middle, as large as it goes
+    /// without filling the screen.
+    static func device(aspect: Double, in area: CGRect) -> CGRect {
+        let height = min(area.height * 0.9, area.width * 0.8 / aspect), width = height * aspect
+        return CGRect(
+            x: (area.midX - width / 2).rounded(), y: (area.midY - height / 2).rounded(),
+            width: width.rounded(), height: height.rounded())
+    }
+
     static let tabs = 30.0
     static let gap = 8.0
 

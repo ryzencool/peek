@@ -5,7 +5,7 @@ import Carbon.HIToolbox
 
 /// Each runs by itself, with sockets of its own: scripts/e2e.sh runs them
 /// side by side.
-let scenarios: [(String, () async -> Void)] = [("one", one), ("many", many), ("failure", failure), ("recorded", withoutHelper), ("look", look), ("motion", motion), ("tabs", tabs), ("front", front)]
+let scenarios: [(String, () async -> Void)] = [("one", one), ("many", many), ("failure", failure), ("recorded", withoutHelper), ("device", device), ("argent", argent), ("look", look), ("motion", motion), ("tabs", tabs), ("front", front)]
 
 func scenario() async {
     // The person may turn to another app meanwhile; never to one of these.
@@ -31,7 +31,7 @@ func scenario() async {
     peek.stage.mouse = { peek.stage.tiles.first { $0.model.hovered }?.rect.rect.middle ?? .zero }
     if traces { peek.heard = { say("    \($0)") } }
     check("Peek listens", peek.start())
-    for (name, run) in scenarios where only == name || only == nil && !["look", "motion", "tabs", "front"].contains(name) { await run() }
+    for (name, run) in scenarios where only == name || only == nil && !["argent", "look", "motion", "tabs", "front"].contains(name) { await run() }
     if only != "front" { check("nobody's front was taken", taken.isEmpty, "\(taken)") }
     if eyes != nil { check("no window was seen", seen.isEmpty, "\(seen)") }
 }
@@ -240,6 +240,136 @@ func withoutHelper() async {
     p.waitUntilExit()
     await until("it goes with its app", 4) { stage.tiles.isEmpty }
     _ = watcher
+}
+
+/// A device an agent drives, and a test on it: found, shown, taken in the
+/// person's hands and given back.
+func device() async {
+    let stage = peek.stage
+    let folder = URL(filePath: ProcessInfo.processInfo.environment["ARGENT_HOME_DIR"] ?? "")
+    guard folder.path.hasPrefix("/tmp/") else { return check("a folder for the toy Argent", false) }
+    let state = { (busy: Bool, last: Double, turned: String) in
+        try? Data("{\"busy\": \(busy), \"last\": \(last), \"turned\": \"\(turned)\"}".utf8).write(to: folder.appending(path: "state.json"), options: .atomic)
+    }
+    state(false, 1000, "portrait")
+    for (i, color) in [NSColor.systemIndigo, .systemTeal].enumerated() { screenshot(color, "\(i + 1)", folder.appending(path: "\(i).jpg")) }
+    let argent = Process()
+    argent.executableURL = URL(filePath: "/usr/bin/python3")
+    argent.arguments = [toy + "/argent.py", folder.path]
+    try? argent.run()
+    defer { argent.terminate() }
+    guard await until("Peek finds the devices", 12, { peek.allDevices.map(\.name) == ["Toy Phone"] }) else { return }
+    check("one nobody uses is let be", peek.sessions.all.isEmpty)
+
+    state(false, 1, "portrait")
+    guard await until("one an agent uses shows", 8, { stage.tiles.first?.isShown == true }) else { return }
+    let tile = stage.tiles[0]
+    await until("it rests", 2) { stage.isStill }
+    check("in its shape", abs(tile.aspect - 1206.0 / 2622) < 0.005, "\(tile.aspect)")
+    check("called by its name", tile.model.title == "Toy Phone")
+    let shown = { (tile: Tile) -> IOSurface? in
+        if case .picture(let picture) = tile.view.picture.canvas.content { picture.surface } else { nil }
+    }
+    let first = shown(tile)
+    await until("live", 3) { shown(tile) != nil && shown(tile) !== first }
+    let used = cpu()
+    await wait(1)
+    let share = (cpu() - used) * 100
+    say("  \(String(format: "%.1f", share)) % of a core for ten frames a second")
+    check("watching costs little", share < 12)
+    await picture("device-1", tile.panel)
+
+    // In the person's hands.
+    await click(tile)
+    await until("a click brings it large", 2) { peek.hands.session == tile.id && tile.model.front && stage.isStill }
+    let hands = peek.hands.frame, area = NSScreen.screens[0].visibleFrame
+    check("large, in the middle", hands.height > area.height * 0.85 && abs(hands.midX - area.midX) < 1, "\(hands)")
+    await picture("device-2-hands", peek.hands.window)
+    let told = { () -> [[String: Any]] in
+        ((try? String(contentsOf: folder.appending(path: "told.jsonl"), encoding: .utf8)) ?? "").split(separator: "\n")
+            .compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+    }
+    let window = peek.hands.window
+    let at = CGPoint(x: hands.minX + hands.width / 4, y: hands.maxY - hands.height / 4)
+    await drag(window, from: at, by: CGVector(dx: hands.width / 2, dy: 0), steps: 5)
+    await until("the mouse is a finger on it", 2) { told().last?["type"] as? String == "Up" }
+    let down = told().first ?? [:], up = told().last ?? [:]
+    check("where it points", down["type"] as? String == "Down"
+        && abs((down["x"] as? Double ?? 0) - 0.25) < 0.01 && abs((down["y"] as? Double ?? 0) - 0.25) < 0.01
+        && abs((up["x"] as? Double ?? 0) - 0.75) < 0.01, "\(down) \(up)")
+    for kind in [NSEvent.EventType.keyDown, .keyUp] {
+        window.sendEvent(NSEvent.keyEvent(
+            with: kind, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, characters: "p", charactersIgnoringModifiers: "p",
+            isARepeat: false, keyCode: 35)!)
+    }
+    await until("the keyboard is its own", 2) { told().filter { $0["code"] as? Int == 19 }.count == 2 }
+    await click(tile)
+    await until("a click sends it back", 2) { stage.isStill && !tile.flying && !tile.model.front && !window.isVisible }
+
+    // Turned on its side, it is read upright, and touched where it shows.
+    state(false, 0, "landscapeLeft")
+    await until("turned, its picture is wide", 6) { stage.isStill && abs(tile.aspect - 2622.0 / 1206) < 0.01 }
+    await picture("device-4-turned", tile.panel)
+    await click(tile)
+    await until("and large", 3) { peek.hands.session == tile.id && stage.isStill }
+    let wide = peek.hands.frame, before = told().count
+    await click(window, CGPoint(x: wide.minX + wide.width * 0.1, y: wide.maxY - wide.height * 0.2))
+    await until("touched", 2) { told().count > before + 1 }
+    let touch = told()[before]
+    check("where it shows", abs((touch["x"] as? Double ?? 0) - 0.2) < 0.01 && abs((touch["y"] as? Double ?? 0) - 0.9) < 0.01, "\(touch)")
+    await click(tile)
+    await until("and back", 3) { stage.isStill && !tile.flying && !tile.model.front }
+
+    // A test on the same device.
+    state(true, 0, "portrait")
+    let run = Process()
+    run.executableURL = URL(filePath: command)
+    run.arguments = ["./argent", "e2e", "run", "e2e/buy.yaml"]
+    run.currentDirectoryURL = URL(filePath: toy)
+    run.standardOutput = Pipe()
+    try? run.run()
+    await until("a test on it takes its picture", 4) { tile.model.title.hasSuffix("· buy") }
+    check("one picture", stage.tiles.count == 1)
+    await until("it fails, and says why", 8) { tile.model.phase == .failed("no element says \"Buy\"") }
+    state(false, 0, "portrait")
+    let last = shown(tile)
+    await wait(0.7)
+    check("as the test left it", shown(tile) === last)
+    await picture("device-3-failed", tile.panel)
+    state(false, 1000, "portrait")
+    await click(tile)
+    await until("a click puts it away", 3) { stage.tiles.isEmpty }
+    run.waitUntilExit()
+}
+
+/// The devices the real Argent has open on this Mac right now, only looked at.
+func argent() async {
+    let stage = peek.stage
+    guard await until("Argent has devices open", 15, { !peek.allDevices.isEmpty }) else { return }
+    for device in peek.allDevices {
+        peek.watch(device)
+        let tile = { peek.sessions.all.first { $0.device == device.id }.flatMap { stage[$0.id] } }
+        await until("\(device.name) shows", 6) { tile()?.isShown == true && stage.isStill }
+        guard let tile = tile() else { continue }
+        say("  \(tile.view.picture.canvas.size), \(tile.rect.rect.size)")
+        await wait(0.3)
+        await picture("argent-\(device.id)", tile.panel)
+    }
+}
+
+/// A picture as large as a phone's screen.
+func screenshot(_ color: NSColor, _ text: String, _ file: URL) {
+    let bitmap = NSBitmapImageRep(
+        bitmapDataPlanes: nil, pixelsWide: 1206, pixelsHigh: 2622, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+        isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+    color.setFill()
+    CGRect(x: 0, y: 0, width: 1206, height: 2622).fill()
+    text.draw(at: CGPoint(x: 400, y: 1000), withAttributes: [.font: NSFont.boldSystemFont(ofSize: 700), .foregroundColor: NSColor.white])
+    NSGraphicsContext.restoreGraphicsState()
+    try? bitmap.representation(using: .jpeg, properties: [:])?.write(to: file)
 }
 
 /// The front itself, taken and given back three times, by a click, the

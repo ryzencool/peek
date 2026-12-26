@@ -47,7 +47,7 @@ final class Tile {
     var squeeze = Moving(1)
     var place = Spring.place
 
-    var mirror: Mirror?
+    var feed: Feed?
     var aspect = 1.6
     var hasPicture = false
     /// On its way out.
@@ -137,8 +137,8 @@ final class Tile {
     }
 
     func remove() {
-        mirror?.stop()
-        mirror = nil
+        feed?.stop()
+        feed = nil
         shadow.remove()
         panel.orderOut(nil)
     }

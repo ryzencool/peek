@@ -1,0 +1,5 @@
+#!/bin/sh
+# Stands in for `argent e2e run`: a few seconds of a test that fails.
+sleep 5
+printf 'E2E test "%s" on A1\n  ✓  1 launch (2.1s)\n  ✗  2 tap Buy (5.0s) — no element says "Buy"\n' "$3"
+exit 1

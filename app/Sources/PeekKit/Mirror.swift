@@ -8,7 +8,18 @@ nonisolated struct Picture: @unchecked Sendable {
     /// The part of it that is the window (the rest is empty while the
     /// window's shape changes), from 0 to 1, y down.
     let crop: CGRect
-    let aspect: Double
+    /// As it lies in memory; a device held sideways still draws upright.
+    private let shape: Double
+    var turn = Turn.none
+
+    var aspect: Double { turn.isSideways ? 1 / shape : shape }
+
+    /// All of the buffer.
+    init(whole buffer: CVPixelBuffer) {
+        self.buffer = buffer
+        crop = CGRect(x: 0, y: 0, width: 1, height: 1)
+        shape = Double(CVPixelBufferGetWidth(buffer)) / Double(CVPixelBufferGetHeight(buffer))
+    }
 
     var surface: IOSurface? {
         CVPixelBufferGetIOSurface(buffer).map { unsafeBitCast($0.takeUnretainedValue(), to: IOSurface.self) }
@@ -32,14 +43,15 @@ nonisolated struct Picture: @unchecked Sendable {
         crop = CGRect(
             x: content.minX / width, y: content.minY / height,
             width: content.width / width, height: content.height / height)
-        aspect = content.width / content.height
+        shape = content.width / content.height
     }
 }
 
 /// The largest window of an app without the helper, recorded live wherever
 /// the window is: behind others, or below the desktop.
-final class Mirror: NSObject {
+final class Mirror: NSObject, Feed {
     let pid: Int32
+    var source: Source { .app(pid) }
     var show: ((Picture) -> Void)?
     /// The person stopped it from the system's menu.
     var stopped: (() -> Void)?

@@ -1,6 +1,7 @@
 //! `peek <command…>` runs a command as it is, and shows the apps it tests in
-//! Peek: `peek nsh test form.test.tsx --target macos --headless`. The same
-//! output, input, signals and exit code; without Peek, the same run.
+//! Peek: `peek nsh test form.test.tsx --target macos --headless`, or the
+//! device it drives: `peek argent e2e run checkout`. The same output, input,
+//! signals and exit code; without Peek, the same run.
 
 use std::{
     env,
@@ -34,14 +35,18 @@ fn main() -> ExitCode {
         args.remove(0);
     }
     if args.first().is_none_or(|a| a == "--help" || a == "-h") {
-        println!("Usage: peek <command>...\n\nRuns the command and shows the apps it tests in Peek, e.g.\n  peek nsh test form.test.tsx --target macos --headless");
+        println!("Usage: peek <command>...\n\nRuns the command and shows the apps and devices it tests in Peek, e.g.\n  peek nsh test form.test.tsx --target macos --headless\n  peek argent e2e run checkout");
         return ExitCode::from(if args.is_empty() { 2 } else { 0 });
     }
     let dir = wire::dir();
     let run = std::process::id();
     let mut command = Command::new(&args[0]);
     command.args(&args[1..]);
+    let words: Vec<_> = args.iter().map(|a| a.to_string_lossy()).collect();
     match libraries(&dir) {
+        // Argent's server may start with it, and outlives the run by far; what
+        // it drives is seen without the library.
+        _ if e2e(&words).is_some() => {}
         Ok((loader, helper)) => {
             through_shells(&mut command, &loader);
             let mut inserted = loader.into_os_string();
@@ -59,7 +64,7 @@ fn main() -> ExitCode {
     let folder = env::current_dir().unwrap_or_default();
     let title = title(&args, &folder);
     command.env("PEEK_TITLE", &title);
-    let started = wire::run(run, &title, &folder);
+    let started = wire::run(run, &title, &folder, device(&args).as_deref());
     if wire::tell(&dir, &started).is_err() {
         open_peek(dir.clone(), started);
     }
@@ -96,6 +101,31 @@ fn main() -> ExitCode {
     ExitCode::from(code as u8)
 }
 
+/// The device a command drives: the one it names, or empty for a test of
+/// Argent's that leaves the choice to it. (A headless one is in a simulator
+/// of its own, whatever it names.)
+fn device(args: &[OsString]) -> Option<String> {
+    let words: Vec<_> = args.iter().map(|a| a.to_string_lossy()).collect();
+    if words.iter().any(|w| w == "--headless") {
+        return None;
+    }
+    let named = words.iter().enumerate().find_map(|(i, w)| match w.split_once('=') {
+        Some(("--device" | "--udid" | "--serial", id)) => Some(id),
+        _ if matches!(&**w, "--device" | "--udid" | "--serial") => words.get(i + 1).map(|w| &**w),
+        _ => None,
+    });
+    // Of several, `name=id` each, the first.
+    let named = named.map(|id| id.rsplit('=').next().unwrap_or(id).to_owned());
+    named.or_else(|| e2e(&words).map(|_| String::new()))
+}
+
+/// The test an `argent e2e run` is of.
+fn e2e<'a>(words: &'a [std::borrow::Cow<str>]) -> Option<&'a str> {
+    let at = words.windows(2).position(|w| w[0] == "e2e" && w[1] == "run")?;
+    words[..at].iter().any(|w| w.contains("argent")).then_some(())?;
+    words[at + 2..].iter().find(|w| !w.starts_with('-')).map(|w| &**w)
+}
+
 /// What the run is called: its test file, else its command; after the
 /// project it is in.
 fn title(args: &[OsString], folder: &Path) -> String {
@@ -106,10 +136,16 @@ fn title(args: &[OsString], folder: &Path) -> String {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let words = || args.iter().map(|a| a.to_string_lossy());
+    let all: Vec<_> = args.iter().map(|a| a.to_string_lossy()).collect();
+    let words = || all.iter();
+    let stem = |path: &str| {
+        let name = path.trim_end_matches('/').rsplit('/').next().unwrap_or(path);
+        name.trim_end_matches(".yaml").trim_end_matches(".yml").to_owned()
+    };
     let what = words()
         .find(|a| a.contains(".test."))
         .and_then(|a| a.rsplit('/').next().and_then(|n| n.split(".test.").next()).map(str::to_owned))
+        .or_else(|| e2e(&all).map(stem))
         .or_else(|| words().next().and_then(|a| a.rsplit('/').next().map(str::to_owned)))
         .unwrap_or_default();
     if project.is_empty() { what } else { format!("{project} · {what}") }
@@ -212,9 +248,13 @@ fn pass_on(
 fn why(written: &str) -> Option<String> {
     let lines: Vec<String> = written.lines().map(plain).filter(|l| !l.is_empty()).collect();
     let failed = lines.iter().position(|l| l.starts_with(['✗', '✘', '×']));
-    let line = failed
-        .and_then(|i| lines.get(i + 1))
-        .filter(|l| !l.starts_with(['✓', '✗', '✘', '×']))
+    // Argent says it in the step's own line: `✗ 2 tap Buy — no such element`.
+    let step = failed.and_then(|i| {
+        let step = lines[i].trim_start_matches(['✗', '✘', '×', ' ']);
+        step.starts_with(|c: char| c.is_ascii_digit()).then(|| step.split_once(" — ").map(|(_, why)| why.to_owned()))?
+    });
+    let line = step.as_ref().or_else(|| failed.and_then(|i| lines.get(i + 1))
+        .filter(|l| !l.starts_with(['✓', '✗', '✘', '×'])))
         .or_else(|| lines.iter().find(|l| ["rror:", "expected", "panicked"].iter().any(|w| l.contains(w))))
         .or_else(|| failed.map(|i| &lines[i]))?;
     Some(line.chars().take(240).collect())
@@ -264,6 +304,19 @@ mod tests {
         let folder = Path::new("/nowhere/counter");
         assert_eq!(title(&args("nsh test tests/form.test.tsx --headless"), folder), "counter · form");
         assert_eq!(title(&args("/bin/nsh test"), folder), "counter · nsh");
+        assert_eq!(title(&args("argent e2e run --json e2e/checkout.yaml"), folder), "counter · checkout");
+        assert_eq!(title(&args("npx @swmansion/argent e2e run checkout"), folder), "counter · checkout");
+    }
+
+    #[test]
+    fn a_run_says_which_device_it_drives() {
+        let of = |line: &str| device(&line.split(' ').map(OsString::from).collect::<Vec<_>>());
+        assert_eq!(of("argent e2e run checkout --device emulator-5554").as_deref(), Some("emulator-5554"));
+        assert_eq!(of("argent e2e run chat --device=alice=A1 --device bob=B2").as_deref(), Some("A1"));
+        assert_eq!(of("argent e2e run checkout").as_deref(), Some(""));
+        assert_eq!(of("nsh test a.test.tsx --target ios --device A1").as_deref(), Some("A1"));
+        assert_eq!(of("nsh test a.test.tsx --target ios --device A1 --headless"), None);
+        assert_eq!(of("nsh test a.test.tsx --target macos --headless"), None);
     }
 
     #[test]
@@ -277,6 +330,8 @@ mod tests {
         assert_eq!(why(written).as_deref(), Some("expected 3 to be 2"));
         assert_eq!(why("warn: a\nError: no such file\n").as_deref(), Some("Error: no such file"));
         assert_eq!(why("✓ a\n✗ b (1s)\n✗ c (1s)").as_deref(), Some("✗ b (1s)"));
+        let argent = "E2E test \"buy\" on A1\n  ✓  1 launch (2s)\n  ✗  2 tap Buy (5s) — no such element\n  ·  3 tap Pay\n\nFAIL — 1 passed";
+        assert_eq!(why(argent).as_deref(), Some("no such element"));
         assert_eq!(why("nothing to say"), None);
     }
 }

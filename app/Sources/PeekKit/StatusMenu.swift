@@ -33,13 +33,18 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         for session in peek.sessions.all {
             let item = add(menu, session.title) { [peek] in peek.pressed(session.id) }
             item.image = Self.image(session)
-            if session.phase == .running, session.pid == nil { item.isEnabled = false }
+            if session.phase == .running, session.source == nil { item.isEnabled = false }
             if session.id == main, item.isEnabled { shortcut(item) }
         }
         if !peek.sessions.all.isEmpty { menu.addItem(.separator()) }
         add(menu, text(peek.isHidden ? "show" : "hide")) { [peek] in peek.isHidden.toggle() }
         let apps = NSMenuItem(title: text("watch"), action: nil, keyEquivalent: "")
         let list = NSMenu()
+        for device in peek.allDevices {
+            let item = add(list, device.name) { [peek] in peek.watch(device) }
+            item.image = NSImage(systemSymbolName: "iphone", accessibilityDescription: nil)
+        }
+        if !peek.allDevices.isEmpty { list.addItem(.separator()) }
         let running = NSWorkspace.shared.runningApplications
             .filter { $0.activationPolicy == .regular && $0.processIdentifier != getpid() }
             .sorted { ($0.localizedName ?? "").localizedStandardCompare($1.localizedName ?? "") == .orderedAscending }
