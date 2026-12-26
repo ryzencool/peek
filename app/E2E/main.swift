@@ -107,6 +107,24 @@ func click(_ panel: NSPanel, _ p: CGPoint) async {
     send(.leftMouseUp, panel, p)
 }
 
+/// A round button on a picture.
+func click(act: TileModel.Act, of tile: Tile) async {
+    guard let i = tile.model.acts.firstIndex(of: act) else { return check("a button for \(act)", false) }
+    let r = tile.rect.rect, from = Chrome.inset + Chrome.button / 2 + Double(i) * (Chrome.button + Chrome.between)
+    let x = tile.model.grip.horizontal == .leading ? r.maxX - from : r.minX + from
+    await click(tile.panel, CGPoint(x: x, y: r.maxY - Chrome.inset - Chrome.button / 2))
+}
+
+func parents() -> [Int32: Int32] {
+    Dictionary(uniqueKeysWithValues: Set(Processes.all()).map { ($0, Processes.parent($0)) })
+}
+
+func isStopped(_ pid: Int32) -> Bool {
+    var info = proc_bsdshortinfo()
+    let size = Int32(MemoryLayout<proc_bsdshortinfo>.size)
+    return proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &info, size) == size && info.pbsi_status == UInt32(SSTOP)
+}
+
 /// The tab of that session, or its button to close it.
 func click(tab id: Int, close: Bool = false) async {
     let bar = peek.stage.bar
@@ -163,7 +181,7 @@ let defaults = UserDefaults(suiteName: "peek.e2e.\(getpid())")!
 /// Not what others do at the moment on the devices there are.
 let tools: [DeviceTool] = switch only {
 case "device": [Argent()]
-case "pages": [Pages()]
+case "pages", "replay": [Pages()]
 case "devices": Peek.allTools
 default: []
 }

@@ -18,7 +18,7 @@ run() {
     PEEK_DIR=$(mktemp -d /tmp/pk.XXXXXX) ARGENT_HOME_DIR=$argent "$binary" "$command" "$PWD/app/E2E/toy" "$PWD/build/e2e" "$1" > "build/e2e/$1.txt" 2>&1
 }
 [ $# = 1 ] && export PEEK_LIVE=1
-scenarios=${*:-one many failure recorded device pages several}
+scenarios=${*:-one many failure recorded device pages several replay left-held}
 for scenario in $scenarios; do run "$scenario" & done
 wait
 bad=0

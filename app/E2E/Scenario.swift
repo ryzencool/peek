@@ -1,3 +1,4 @@
+import AVFoundation
 import AppKit
 import Carbon.HIToolbox
 
@@ -5,7 +6,7 @@ import Carbon.HIToolbox
 
 /// Each runs by itself, with sockets of its own: scripts/e2e.sh runs them
 /// side by side.
-let scenarios: [(String, () async -> Void)] = [("one", one), ("many", many), ("failure", failure), ("recorded", withoutHelper), ("device", device), ("pages", pages), ("several", several), ("devices", devices), ("look", look), ("motion", motion), ("tabs", tabs), ("front", front)]
+let scenarios: [(String, () async -> Void)] = [("one", one), ("many", many), ("failure", failure), ("recorded", withoutHelper), ("device", device), ("pages", pages), ("several", several), ("replay", replay), ("left-held", leftHeld), ("devices", devices), ("look", look), ("motion", motion), ("tabs", tabs), ("front", front)]
 
 func scenario() async {
     // The person may turn to another app meanwhile; never to one of these.
@@ -112,6 +113,8 @@ func one() async {
     await until("the app says it is in front", 2) { peek.sessions.all.first?.front == true }
     await until("the picture is a button now", 2) { stage.isStill && tile.model.front }
     check("as large as a button", tile.rect.rect.size == Layout.pill, "\(tile.rect.rect)")
+    let runner = Holds.runners(run.processIdentifier, apps: [peek.sessions.all[0].pid ?? 0], parents: parents(), name: Processes.name)
+    check("its test waits", tile.model.held && !runner.isEmpty && runner.allSatisfy(isStopped), "\(tile.model.held) \(runner)")
     await wait(0.4)
     await picture("4-front", tile.panel)
     await click(tile)
@@ -120,9 +123,29 @@ func one() async {
     await wait(0.3)
     await picture("5-back", tile.panel)
 
+    check("and goes on", !tile.model.held && !runner.contains(where: isStopped))
+    // Held by its button, where it is.
+    stage.hover(tile, true)
+    await wait(0.4)
+    await click(act: .hold, of: tile)
+    await until("a button holds it", 2) { tile.model.held && runner.allSatisfy(isStopped) }
+    await wait(0.3)
+    await picture("5-held-hover", tile.panel)
+    stage.hover(tile, false)
+    await wait(0.5)
+    await picture("5-held", tile.panel)
+    stage.hover(tile, true)
+    await wait(0.3)
+    await click(act: .hold, of: tile)
+    await until("and lets it go on", 2) { !tile.model.held && !runner.contains(where: isStopped) }
+    stage.hover(tile, false)
+
     await until("the test passes, through all of it", 12) { peek.sessions.all.first?.phase == .passed }
     await wait(0.6)
     await picture("6-passed", tile.panel)
+    let record = peek.records.all().first
+    say("  \(record?.pictures().count ?? 0) pictures of it, held \(record?.about.holds.count ?? 0) times")
+    check("it was recorded", (record?.pictures().count ?? 0) > 8 && record?.about.holds.count == 2 && record?.about.touched == true)
     run.waitUntilExit()
     check("its exit code is its own", run.terminationStatus == 0, "\(run.terminationStatus)")
     await until("then it goes", 5) { stage.tiles.isEmpty }
@@ -210,8 +233,17 @@ func failure() async {
     await until("again, in its place", 15) { stage.tiles.first === tile && tile.model.phase == .running }
     await until("live again", 10) { if case .scene = tile.view.picture.canvas.content { true } else { false } }
     check("one tile", stage.tiles.count == 1)
+    check("nobody touched it", !tile.model.touched)
+    await until("it rests", 2) { stage.isStill }
+    await click(tile)
+    await until("in the person's hands", 2) { tile.model.front && peek.sessions.all.first?.front == true && stage.isStill }
+    await click(tile)
+    await until("and back", 2) { !tile.model.front && !tile.flying && !tile.model.held }
     await until("it fails again", 10) { if case .failed = tile.model.phase { true } else { false } }
     again.waitUntilExit()
+    check("which may be the person's doing", tile.model.touched)
+    await wait(0.7)
+    await picture("failed-touched", tile.panel)
     await click(tile)
     await until("a click puts it away", 2) { stage.tiles.isEmpty }
 }
@@ -332,11 +364,7 @@ func device() async {
 /// A browser without a window, as Playwright starts one.
 func pages() async {
     let stage = peek.stage
-    let caches = URL.homeDirectory.appending(path: "Library/Caches/ms-playwright")
-    let browser = (try? FileManager.default.contentsOfDirectory(at: caches, includingPropertiesForKeys: nil))?
-        .filter { $0.lastPathComponent.hasPrefix("chromium_headless_shell") }.max { $0.path < $1.path }?
-        .appending(path: "chrome-headless-shell-mac-arm64/chrome-headless-shell").path
-    guard let browser, FileManager.default.isExecutableFile(atPath: browser) else { return say("- no browser of Playwright's here") }
+    guard let browser = headlessBrowser() else { return say("- no browser of Playwright's here") }
     let folder = FileManager.default.temporaryDirectory.appending(path: "pages-\(getpid())")
     try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     // By way of a shell, as `pnpm test` is.
@@ -371,6 +399,85 @@ func pages() async {
     await click(tile)
     await until("a click sends it back", 2) { stage.isStill && !tile.flying && !tile.model.front && !window.isVisible }
     await until("it passes, and goes", 25) { stage.tiles.isEmpty && !run.isRunning }
+}
+
+func headlessBrowser() -> String? {
+    let caches = URL.homeDirectory.appending(path: "Library/Caches/ms-playwright")
+    let browser = (try? FileManager.default.contentsOfDirectory(at: caches, includingPropertiesForKeys: nil))?
+        .filter { $0.lastPathComponent.hasPrefix("chromium_headless_shell") }.max { $0.path < $1.path }?
+        .appending(path: "chrome-headless-shell-mac-arm64/chrome-headless-shell").path
+    return browser.flatMap { FileManager.default.isExecutableFile(atPath: $0) ? $0 : nil }
+}
+
+/// Watched again: a run that failed, beside the one before that passed, and
+/// as a video.
+func replay() async {
+    guard let browser = headlessBrowser() else { return say("- no browser of Playwright's here") }
+    let folder = FileManager.default.temporaryDirectory.appending(path: "replay-\(getpid())")
+    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let stage = peek.stage
+    let run = { (mode: String) in start(["/bin/sh", "-c", "exec node pages.mjs '\(browser)' '\(folder.path)' \(mode) #"]) }
+    // The same command, as far as its name goes.
+    let good = run("steps")
+    await until("one that passes", 20) { peek.records.all().first?.about.passed == true }
+    good.waitUntilExit()
+    let bad = run("broken")
+    guard await until("one that fails", 20, { stage.tiles.first?.model.phase == .failed("Error: expected \"Pay\"") }) else { return }
+    bad.waitUntilExit()
+    let tile = stage.tiles[0]
+    guard await until("it can be watched again", 3, { tile.model.acts.contains(.replay) && stage.isStill }) else { return }
+    stage.hover(tile, true)
+    await wait(0.4)
+    await picture("replay-1-tile", tile.panel)
+    await click(act: .replay, of: tile)
+    guard await until("a button opens it", 2, { peek.replays.model != nil }), let model = peek.replays.model, let panel = peek.replays.panel
+    else { return }
+    await wait(0.4)
+    check("all of it", model.clip.files.count >= 3 && model.clip.length > 2, "\(model.clip.files.count), \(model.clip.length) s")
+    model.toggle()
+    await until("it plays", 2) { model.time > 0.3 }
+    model.toggle()
+    await until("the last that passed is found", 6) { model.comparison != nil }
+    model.compare()
+    await wait(0.5)
+    let first = model.comparison?.differences.first.map { model.clip.frames[$0] }
+    say("  parts at \(model.comparison?.differences ?? []) of \(model.clip.frames.count), places \(model.places)")
+    check("they part in the third step", first.map { $0.picture >= 2 && $0.start > 0.8 } ?? false, "\(String(describing: first))")
+    check("where the word is", model.places.count >= 1 && model.places.allSatisfy { CGRect(x: 0.15, y: 0.25, width: 0.7, height: 0.5).contains($0) }, "\(model.places)")
+    await picture("replay-2-compare", panel)
+    let board = NSPasteboard(name: .init("peek.e2e.\(getpid())"))
+    model.copy(to: board)
+    await until("a video to paste", 10) { model.export == .done }
+    let film = (board.readObjects(forClasses: [NSURL.self]) as? [URL])?.first
+    board.releaseGlobally()
+    let asset = film.map { AVURLAsset(url: $0) }
+    let length = (try? await asset?.load(.duration))?.seconds ?? 0
+    let bytes = film.flatMap { try? $0.resourceValues(forKeys: [.fileSizeKey]).fileSize } ?? 0
+    say("  \(film?.lastPathComponent ?? "-"), \(length) s, \(bytes / 1024) KB")
+    check("as long as the clip", abs(length - model.clip.length) < 0.15 && bytes > 2000, "\(length) \(model.clip.length)")
+    peek.replays.close()
+    check("closed", peek.replays.model == nil)
+    stage.hover(tile, false)
+    await click(tile)
+    await until("a click puts it away", 2) { stage.tiles.isEmpty }
+}
+
+/// Held tests nobody would let go of any more.
+func leftHeld() async {
+    let stage = peek.stage
+    for killed in [false, true] {
+        let run = test("counts")
+        guard await until("a test shows", 15, { stage.tiles.first?.isShown == true && stage.tiles.first?.model.holds == true }) else { return }
+        let session = peek.sessions.all[0]
+        let runner = Holds.runners(run.processIdentifier, apps: [session.pid ?? 0], parents: parents(), name: Processes.name)
+        peek.hold(session.id)
+        await until("held", 2) { !runner.isEmpty && runner.allSatisfy(isStopped) }
+        if killed { kill(run.processIdentifier, SIGKILL) } else { stage.close?(session.id) }
+        await until(killed ? "its peek killed, it goes on" : "put away, it goes on", 3) { !runner.contains(where: isStopped) }
+        run.terminate()
+        for pid in runner where killed { kill(pid, SIGTERM) }
+        await until("gone", 4) { stage.tiles.isEmpty }
+    }
 }
 
 /// Two apps of one run, the second while the first is still there.

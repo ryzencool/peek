@@ -36,13 +36,25 @@ Click a device to take it in your own hands, large, without Device Hub: the mous
 
 | To | Do |
 |---|---|
+| Hold the test, and let it go on | Move the mouse over the picture and click ❚❚. The app stays alive, and the test's time limit waits too |
 | Bring the app to the front, or send it back | Click the picture, or press ⌃⌥P; turning to another app also sends it back |
 | Move it | Drag; it glides into a corner. Hold ⌘ as you let go to leave it right there |
 | Resize it | Drag the corner with the arc, or an edge beside it, or pinch; the size is kept |
 | Put it aside | Push it over the left or right side of the screen; click what stays out to get it back |
 | Switch between tests that run at once | Click a tab, or swipe over the picture with two fingers |
 
-A passed test gets a check mark and goes away. A failed one stays, and says why, until you click it or run the test again.
+While an app is in front the test waits, so the two of you don't click at once; ▶ beside the button lets it go on all the same. What Argent's own tests do on a device can't be held.
+
+A passed test gets a check mark and goes away. A failed one stays, and says why, until you click it or run the test again. If you had the app in your hands before, it is orange: that may be why.
+
+### Watch it again
+
+Runs started with `peek` are recorded, a few pictures a second. The round button on a failed one plays it back, and the menu bar has the recent ones.
+
+- **What changed?** Beside the last run that passed, from the moment the two part, with what differs marked.
+- **Take it along.** The button at the right puts a short video on the clipboard, or drag it out. What stood still is cut short, and what was held is left out.
+
+Records stay on this Mac, in `~/.peek/records`, readable by you alone: of each test the last two that passed and the last that failed, for two weeks at most. The menu bar turns them off.
 
 Tests started with `peek`, and devices, need no permission. Watching other apps needs the one to record the screen.
 
@@ -59,6 +71,7 @@ scripts/install.sh    # Peek.app in /Applications, `peek` in ~/.local/bin
 
 - `cli/` (Rust) is the `peek` command. It runs yours as it is, and loads a small helper into the apps it starts.
 - `cli/agent/` is that helper. An app run by `nsh test --headless` cannot be brought forward from outside: it may not become active, and its windows lie below the desktop. From inside it can. The helper also tells Peek the ids of its windows' layers, and Peek shows those layers themselves: nothing is recorded or copied.
+- Holding a test stops the programs that give the app its orders, not the app; and the clock those go by stands still meanwhile (`cli/src/hold.rs`, `cli/agent/loader.c`). Should Peek go away, the test goes on by itself.
 - `app/` (Swift) is Peek.
 - A tool that drives devices is an adapter, `DeviceTool` in `app/Sources/PeekKit/Devices.swift`: which devices there are, when each was used, and its screen and touches. `Simulators.swift` shows the memory a simulator draws to, without a copy; `Android.swift` asks the `adb` server for a film of the screen; `Pages.swift` finds the headless Chromium a run started, by its developer tools; `Argent.swift` asks Argent's own server. Looking never starts a device or a service.
 - A headless Chromium that Playwright starts can only be seen by Playwright. Under `peek` it is also given a debugging port, open to this Mac alone.

@@ -151,6 +151,7 @@ static NSDictionary *gScene;
 static __weak NSWindow *gMain;
 static BOOL gAnnounced;
 static void announce(void);
+static void film(NSString *folder);
 
 static void listen_to_peek(void) {
     char name[32];
@@ -164,10 +165,11 @@ static void listen_to_peek(void) {
     static dispatch_source_t source;
     source = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, gSocket, 0, dispatch_get_main_queue());
     dispatch_source_set_event_handler(source, ^{
-        char text[32] = {0};
+        char text[1100] = {0};
         if (recv(gSocket, text, sizeof text - 1, MSG_DONTWAIT) <= 0) return;
         if (!strcmp(text, "front")) front();
         else if (!strncmp(text, "back", 4)) back(atoi(text + 4));
+        else if (!strncmp(text, "film ", 5)) film(@(text + 5));
         else if (!strcmp(text, "hello")) { gAnnounced = NO; announce(); }
     });
     dispatch_resume(source);
@@ -215,6 +217,14 @@ static void announce(void) {
            @"front": @(gFront), @"scene": now});
 }
 
+static void write_picture(CGImageRef picture, NSURL *file, CFStringRef type) {
+    CGImageDestinationRef out = CGImageDestinationCreateWithURL((__bridge CFURLRef)file, type, 1, NULL);
+    if (!out) return;
+    CGImageDestinationAddImage(out, picture, (__bridge CFDictionaryRef)@{(__bridge id)kCGImageDestinationLossyCompressionQuality: @0.7});
+    CGImageDestinationFinalize(out);
+    CFRelease(out);
+}
+
 static CGImageRef picture_of(NSWindow *window) CF_RETURNS_RETAINED {
     CGImageRef (*image)(CGRect, uint32_t, uint32_t, uint32_t) = dlsym(RTLD_DEFAULT, "CGWindowListCreateImage");
     NSRect r = window.frame;
@@ -228,23 +238,75 @@ static CGImageRef picture_of(NSWindow *window) CF_RETURNS_RETAINED {
 // picture is one taken another way, a moment ago. The system gives it only
 // to those that may record the screen; never ask for that here.
 static CGImageRef gKept;
-static void keep_pictures(void) {
+static CGImageRef picture_of_electron(uint32_t window) CF_RETURNS_RETAINED {
     int (*connection)(void) = dlsym(RTLD_DEFAULT, "CGSMainConnectionID");
     CFArrayRef (*capture)(int, uint32_t *, int, uint32_t) = dlsym(RTLD_DEFAULT, "CGSHWCaptureWindowList");
-    if (!NSClassFromString(@"AtomApplication") || !connection || !capture || !CGPreflightScreenCaptureAccess()) return;
+    if (!connection || !capture || !CGPreflightScreenCaptureAccess()) return NULL;
+    CFArrayRef now = capture(connection(), &window, 1, 1 << 11 | 1 << 8);
+    CGImageRef picture = now && CFArrayGetCount(now) ? CGImageRetain((CGImageRef)CFArrayGetValueAtIndex(now, 0)) : NULL;
+    if (now) CFRelease(now);
+    return picture;
+}
+
+static void keep_pictures(void) {
+    if (!NSClassFromString(@"AtomApplication")) return;
     static dispatch_source_t timer;
     timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
     dispatch_source_set_timer(timer, DISPATCH_TIME_NOW, NSEC_PER_SEC / 2, NSEC_PER_SEC / 10);
     dispatch_source_set_event_handler(timer, ^{
         if (!gAnnounced || !gMain) return;
-        uint32_t window = (uint32_t)gMain.windowNumber;
-        CFArrayRef now = capture(connection(), &window, 1, 1 << 11 | 1 << 8);
+        CGImageRef now = picture_of_electron((uint32_t)gMain.windowNumber);
         if (!now) return;
-        if (CFArrayGetCount(now)) {
-            if (gKept) CGImageRelease(gKept);
-            gKept = CGImageRetain((CGImageRef)CFArrayGetValueAtIndex(now, 0));
-        }
-        CFRelease(now);
+        if (gKept) CGImageRelease(gKept);
+        gKept = now;
+    });
+    dispatch_resume(timer);
+}
+
+// A few pictures a second, of all its windows, for as long as they change:
+// each a file, named by when it was. Taken and written beside the app's own
+// work.
+static void film(NSString *folder) {
+    static NSString *gFolder;
+    static dispatch_source_t timer;
+    static dispatch_queue_t queue;
+    static BOOL gBusy;
+    gFolder = [folder copy];
+    if (timer) return;
+    queue = dispatch_queue_create("peek.film", dispatch_queue_attr_make_with_qos_class(NULL, QOS_CLASS_UTILITY, 0));
+    CGImageRef (*image)(CGRect, CFArrayRef, uint32_t) = dlsym(RTLD_DEFAULT, "CGWindowListCreateImageFromArray");
+    BOOL electron = NSClassFromString(@"AtomApplication") != nil;
+    timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+    dispatch_source_set_timer(timer, DISPATCH_TIME_NOW, NSEC_PER_SEC / 6, NSEC_PER_SEC / 50);
+    dispatch_source_set_event_handler(timer, ^{
+        NSWindow *main = gMain;
+        if (gBusy || !main || !image) return;
+        gBusy = YES;
+        NSRect r = main.frame;
+        CGRect on_screen = CGRectMake(r.origin.x, NSMaxY(NSScreen.screens.firstObject.frame) - NSMaxY(r), r.size.width, r.size.height);
+        uint32_t number = (uint32_t)main.windowNumber;
+        CFMutableArrayRef list = CFArrayCreateMutable(NULL, 0, NULL);
+        for (NSWindow *w in windows())
+            if (NSIntersectsRect(w.frame, r)) CFArrayAppendValue(list, (void *)(uintptr_t)w.windowNumber);
+        NSString *into = gFolder;
+        dispatch_async(queue, ^{
+            static CFDataRef gLast;
+            CGImageRef now = electron ? picture_of_electron(number)
+                : image(on_screen, list, kCGWindowImageBoundsIgnoreFraming | kCGWindowImageBestResolution);
+            CFRelease(list);
+            CFDataRef bytes = now ? CGDataProviderCopyData(CGImageGetDataProvider(now)) : NULL;
+            if (bytes && !(gLast && CFEqual(bytes, gLast))) {
+                long long ms = (long long)(NSDate.date.timeIntervalSince1970 * 1000);
+                NSString *part = [into stringByAppendingFormat:@"/%lld.part", ms];
+                write_picture(now, [NSURL fileURLWithPath:part], CFSTR("public.jpeg"));
+                rename(part.fileSystemRepresentation, [into stringByAppendingFormat:@"/%lld.jpg", ms].fileSystemRepresentation);
+                if (gLast) CFRelease(gLast);
+                gLast = (CFDataRef)CFRetain(bytes);
+            }
+            if (bytes) CFRelease(bytes);
+            if (now) CGImageRelease(now);
+            dispatch_async(dispatch_get_main_queue(), ^{ gBusy = NO; });
+        });
     });
     dispatch_resume(timer);
 }
@@ -262,12 +324,8 @@ static void leave(NSWindow *window) {
     snprintf(name, sizeof name, "apps/%d.tiff", getpid());
     path_in(path, sizeof path, name);
     NSURL *file = [NSURL fileURLWithPath:@(path)];
-    CGImageDestinationRef out = CGImageDestinationCreateWithURL((__bridge CFURLRef)file, CFSTR("public.tiff"), 1, NULL);
-    if (out) {
-        CGImageDestinationAddImage(out, last, NULL);
-        if (CGImageDestinationFinalize(out)) tell(@{@"kind": @"last", @"pid": @(getpid()), @"file": @(path)});
-        CFRelease(out);
-    }
+    write_picture(last, file, CFSTR("public.tiff"));
+    tell(@{@"kind": @"last", @"pid": @(getpid()), @"file": @(path)});
     CGImageRelease(last);
 }
 

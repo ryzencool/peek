@@ -20,7 +20,23 @@ final class TileModel {
     /// Whether the app can come forward.
     var comes = false
     var tucked: Side?
+    /// Whether its test can be held, and is.
+    var holds = false
+    var held = false
+    /// Whether there is something to watch again.
+    var replays = false
+    /// The person had it in their hands: why it failed may be that.
+    var touched = false
 
+    /// The round buttons, from the outer one in.
+    enum Act { case close, front, hold, replay }
+    var acts: [Act] {
+        let runs = phase == .running
+        return [.close] + (face == .picture ? (comes ? [.front] : []) + (holds && runs ? [.hold] : []) + (replays && !runs ? [.replay] : []) : [])
+    }
+
+    @ObservationIgnored var hold: () -> Void = {}
+    @ObservationIgnored var replay: () -> Void = {}
     @ObservationIgnored var close: () -> Void = {}
     @ObservationIgnored var come: () -> Void = {}
 }
@@ -54,13 +70,18 @@ struct Chrome: View {
         .animation(.spring(response: 0.28, dampingFraction: 0.75), value: controls)
         .animation(.spring(response: 0.42, dampingFraction: 0.62), value: model.phase)
         .animation(.easeOut(duration: 0.12), value: model.sizes)
+        .animation(.spring(response: 0.32, dampingFraction: 0.7), value: model.held)
     }
 
     // MARK: The picture
 
     private var picture: some View {
         ZStack {
-            if model.phase == .passed { passed }
+            if model.phase == .passed {
+                badge("checkmark", .green, text("passed"))
+            } else if model.held, !controls {
+                badge("pause.fill", nil, text("held"))
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay(alignment: Alignment(horizontal: across, vertical: .top)) { buttons }
@@ -79,14 +100,25 @@ struct Chrome: View {
     @ViewBuilder private var buttons: some View {
         if controls {
             HStack(spacing: Self.between) {
-                if across == .leading { close }
-                if model.comes {
-                    RoundButton(symbol: "pip.exit", size: Self.button, label: text("front"), action: model.come)
-                }
-                if across == .trailing { close }
+                ForEach(across == .leading ? model.acts : model.acts.reversed(), id: \.self) { button($0) }
             }
             .transition(.scale(scale: 0.6, anchor: across == .leading ? .topLeading : .topTrailing).combined(with: .opacity))
         }
+    }
+
+    @ViewBuilder private func button(_ act: TileModel.Act) -> some View {
+        switch act {
+        case .close: close
+        case .front: RoundButton(symbol: "pip.exit", size: Self.button, label: text("front"), action: model.come)
+        case .hold: hold
+        case .replay: RoundButton(symbol: "play.rectangle", size: Self.button, label: text("replay"), action: model.replay)
+        }
+    }
+
+    private var hold: some View {
+        RoundButton(
+            symbol: model.held ? "play.fill" : "pause.fill", size: Self.button,
+            label: text(model.held ? "go" : "hold"), action: model.hold)
     }
 
     private var close: some View {
@@ -96,7 +128,7 @@ struct Chrome: View {
     @ViewBuilder private var ring: some View {
         if case .failed = model.phase {
             RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
-                .strokeBorder(.red, lineWidth: 2.5)
+                .strokeBorder(model.touched ? .orange : .red, lineWidth: 2.5)
                 .transition(.opacity)
         }
     }
@@ -113,23 +145,23 @@ struct Chrome: View {
         .accessibilityHidden(true)
     }
 
-    private var passed: some View {
-        Image(systemName: "checkmark")
+    private func badge(_ symbol: String, _ tint: Color?, _ label: String) -> some View {
+        Image(systemName: symbol)
             .font(.system(size: 24, weight: .bold))
-            .foregroundStyle(.white)
+            .foregroundStyle(tint == nil ? AnyShapeStyle(.primary) : AnyShapeStyle(.white))
             .frame(width: 56, height: 56)
-            .glassEffect(.regular.tint(.green), in: .circle)
+            .glassEffect(.regular.tint(tint), in: .circle)
             .transition(.scale(scale: 0.3).combined(with: .opacity))
-            .accessibilityLabel(text("passed"))
+            .accessibilityLabel(label)
     }
 
     @ViewBuilder private var caption: some View {
         if case .failed(let why) = model.phase {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.white, .red)
-                        .accessibilityLabel(text("failed"))
+                    Image(systemName: model.touched ? "hand.raised.circle.fill" : "xmark.circle.fill")
+                        .foregroundStyle(.white, model.touched ? .orange : .red)
+                        .accessibilityLabel(text(model.touched ? "touched" : "failed"))
                     Text(model.title).fontWeight(.semibold).lineLimit(1).truncationMode(.middle)
                 }
                 if let why {
@@ -161,11 +193,15 @@ struct Chrome: View {
             Text(text("back")).lineLimit(1).fixedSize()
         }
         .font(.system(size: 13, weight: .medium))
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: Layout.pill.height / 2, style: .continuous))
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { model.come() }
+        .padding(.trailing, model.holds ? Self.button : 0)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: Layout.pill.height / 2, style: .continuous))
+        .overlay(alignment: .trailing) {
+            if model.holds { hold.padding(.trailing, (Layout.pill.height - Self.button) / 2) }
+        }
     }
 
     private var permission: some View {
@@ -200,7 +236,7 @@ struct Chrome: View {
         switch model.phase {
         case .running: nil
         case .passed: .green
-        case .failed: .red
+        case .failed: model.touched ? .orange : .red
         }
     }
 

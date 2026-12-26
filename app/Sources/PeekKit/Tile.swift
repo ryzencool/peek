@@ -229,12 +229,17 @@ final class TileView: NSView {
     }
 
     func isButton(_ point: CGPoint) -> Bool {
-        guard model.hovered, !model.front, model.tucked == nil else { return false }
+        if model.front {
+            let half = Layout.pill.height / 2
+            return model.holds && hypot(point.x - (drawn.maxX - half), point.y - drawn.midY) <= Chrome.button / 2 + 1
+        }
+        guard model.hovered, model.tucked == nil else { return false }
         let reach = Chrome.button / 2 + 1, middle = Chrome.inset + Chrome.button / 2
         // From the side they are at.
         let x = model.grip.horizontal == .leading ? drawn.maxX - point.x : point.x - drawn.minX
-        let on = { (at: Double) in hypot(x - at, self.drawn.maxY - point.y - middle) <= reach }
-        return on(middle) || model.comes && model.face == .picture && on(middle + Chrome.button + Chrome.between)
+        return model.acts.indices.contains { i in
+            hypot(x - middle - Double(i) * (Chrome.button + Chrome.between), drawn.maxY - point.y - middle) <= reach
+        }
     }
 
     /// Which edges of the picture the mouse would pull at here.

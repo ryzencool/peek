@@ -13,3 +13,17 @@
 "large" = "Large";
 "permission" = "To show apps under test here, Peek needs to record the screen";
 "allow" = "Allow…";
+"hold" = "Pause";
+"go" = "Continue";
+"held" = "Paused";
+"touched" = "Failed after you took over";
+"replay" = "Watch again";
+"play" = "Play";
+"pause" = "Pause";
+"compare" = "Compare with the last run that passed";
+"then" = "Last passed";
+"now" = "This run";
+"export" = "Copy as video";
+"exported" = "Copied";
+"recent" = "Recent Tests";
+"record" = "Record Tests";

@@ -444,3 +444,89 @@ extension Sessions {
         #expect(Key(code: 122, characters: "\u{F704}").name == nil)
     }
 }
+
+@Suite struct HoldTests {
+    @Test func onlyWhatGivesTheOrdersIsHeld() {
+        // peek 10 → sh 11 → test 12 → app 20; test 12 → server 13.
+        let parents: [Int32: Int32] = [10: 1, 11: 10, 12: 11, 13: 12, 20: 12, 21: 20, 30: 1]
+        #expect(Holds.runners(10, apps: [20], parents: parents) { _ in "" } == [11, 12])
+        #expect(Holds.runners(10, apps: [], parents: parents) { $0 == 13 ? "adb" : "node" } == [11, 12, 20, 21], "all, for a device")
+    }
+
+    @Test @MainActor func anAppInFrontIsHeldUntilItGoesBack() {
+        var told: [String] = []
+        let holds = Holds(runners: { _ in [12] }, tell: { told.append($1); return true })
+        holds.front(10, true)
+        holds.front(10, true)
+        #expect(told == ["touched", "hold 12"] && holds.held == [10])
+        holds.front(10, false)
+        #expect(told.last == "go" && holds.held.isEmpty && holds.touched == [10])
+        // Let go by hand in front, it stays so; held by hand, too.
+        holds.front(10, true)
+        holds.toggle(10)
+        #expect(holds.held.isEmpty)
+        holds.front(10, false)
+        holds.toggle(10)
+        holds.front(10, true)
+        holds.front(10, false)
+        #expect(holds.held == [10])
+    }
+}
+
+@Suite struct ReplayTests {
+    @Test func aClipLeavesOutWhatIsNotTheTest() {
+        let frames = Clip.cut([0, 100, 5100, 7000, 9000], end: 10000, holds: [6000...8000])
+        // The one while it was held is not there, nor is that time.
+        #expect(frames.map(\.picture) == [0, 1, 2, 4])
+        #expect(frames.map(\.lasted) == [0.1, 5, 1.9, 1])
+        #expect(frames.map(\.shown) == [0.1, 0.6, 0.6, 1.6])
+        #expect(abs(frames[3].start - 1.3) < 1e-9)
+        #expect(Clip.cut([], end: 0, holds: []).isEmpty)
+    }
+
+    /// A picture with a word at a place.
+    func look(_ word: Int, clock: UInt8 = 0) -> Look {
+        var cells = [UInt8](repeating: 200, count: 20 * 40 * 3)
+        cells[0] = clock
+        for x in 5..<9 { cells[(20 * 20 + x) * 3] = UInt8(word * 40) }
+        return Look(width: 20, height: 40, cells: cells)
+    }
+
+    @Test func twoRunsPartWhereOneLooksOtherwise() {
+        let stays = { (look: Look) in (look: look, lasted: 1.0) }
+        let then = [look(0), look(1), look(2), look(3)]
+        let same = Comparison(then.map(stays), then, failed: false)
+        #expect(same.differences.isEmpty && same.beside == [0, 1, 2, 3])
+        // Slower, with something that flies by, and then another word.
+        let now: [(look: Look, lasted: Double)] = [stays(look(0)), (look(5), 0.1), stays(look(1)), stays(look(4)), stays(look(3))]
+        let one = Comparison(now, then, failed: true)
+        #expect(one.differences == [3] && one.beside[3] == 2 && one.beside[4] == 3)
+        #expect(now[3].look.places(now[3].look.changed(from: then[2])) == [CGRect(x: 0.25, y: 0.5, width: 0.2, height: 0.025)])
+        #expect(Comparison([look(6), look(1), look(2)].map(stays), [look(1), look(2)], failed: false).differences.isEmpty, "seen late")
+        // It stops where the other went on.
+        let short = Comparison([look(0), look(1)].map(stays), then, failed: true)
+        #expect(short.differences == [1] && short.beside[1] == 2)
+        // A phone's clock is another each time.
+        #expect(Comparison([stays(look(0, clock: 255))], [look(0)], top: 2, failed: false).differences.isEmpty)
+        #expect(Comparison([], then, failed: true).differences.isEmpty)
+    }
+
+    @Test func onlyTheLastRunsAreKept() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "peek-records-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let records = Records(folder: folder), now = Date.now, ms = now.timeIntervalSince1970 * 1000
+        func add(_ ago: Double, _ passed: Bool?, key: String = "a", touched: Bool = false) -> Record {
+            var about = Record.About(title: key, key: key, start: ms - ago * 1000)
+            about.passed = passed
+            about.touched = touched
+            return records.begin(about, run: 1)!
+        }
+        _ = add(50, true); let first = add(40, true); _ = add(35, false); let second = add(30, true, touched: true)
+        let last = add(20, false), live = add(1, nil)
+        _ = add(100, nil); _ = add(20 * 86400, true, key: "old")
+        records.tidy(begun: now - 10, now: now)
+        #expect(records.all().map(\.about.start) == [last, second, first].map(\.about.start))
+        #expect(FileManager.default.fileExists(atPath: live.folder.path), "one that runs")
+        #expect(records.passed(before: last)?.about.start == first.about.start, "not one the person had a hand in")
+    }
+}

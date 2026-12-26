@@ -4,6 +4,7 @@ import AppKit
 /// `nsh test --target web`), by what they let developer tools see.
 final class Pages: DeviceTool {
     var told: (([Device], [Uses.Use]) -> Void)?
+    var isAwaited = false
     private var started = Started()
     private var browsers: [(run: Int32, pid: Int32, port: Port)] = []
     private var loop: Task<Void, Never>?
@@ -23,8 +24,9 @@ final class Pages: DeviceTool {
     func start() {
         loop = loop ?? Task { [weak self] in
             while !Task.isCancelled {
-                guard self?.look() != nil else { return }
-                try? await Task.sleep(for: .seconds(0.5))
+                guard let isAwaited = self?.isAwaited else { return }
+                self?.look()
+                try? await Task.sleep(for: .seconds(isAwaited ? 0.1 : 0.5))
             }
         }
     }
@@ -77,7 +79,7 @@ final class PageScreen: DeviceScreen {
         loop = loop ?? Task { [weak self] in
             while !Task.isCancelled {
                 guard await self?.follow() != nil else { return }
-                try? await Task.sleep(for: .seconds(0.3))
+                try? await Task.sleep(for: .seconds(self?.socket == nil ? 0.05 : 0.3))
             }
         }
     }

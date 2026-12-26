@@ -8,6 +8,12 @@ nonisolated enum Processes {
         return pids.prefix(max(Int(count), 0)).filter { $0 > 0 }
     }
 
+    static func parent(_ pid: Int32) -> Int32 {
+        var info = proc_bsdshortinfo()
+        let size = Int32(MemoryLayout<proc_bsdshortinfo>.size)
+        return proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &info, size) == size ? Int32(info.pbsi_ppid) : 0
+    }
+
     static func name(_ pid: Int32) -> String {
         var name = [CChar](repeating: 0, count: 64)
         return proc_name(pid, &name, 64) > 0 ? String(decoding: name.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self) : ""

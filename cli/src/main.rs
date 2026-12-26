@@ -19,6 +19,7 @@ use std::{
     thread,
 };
 
+mod hold;
 mod wire;
 
 const LOADER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/loader.dylib"));
@@ -70,6 +71,11 @@ fn main() -> ExitCode {
         }
         Err(e) => eprintln!("peek: its window can't come forward: {e}"),
     }
+    // What Argent does, it does in a server all share: that is not to be held.
+    let holds = if e2e(&words).is_none() { hold::Holds::listen(&dir, run).ok() } else { None };
+    if let Some(holds) = &holds {
+        command.env("PEEK_HOLDS", &holds.file);
+    }
     let folder = env::current_dir().unwrap_or_default();
     let title = title(&args, &folder);
     command.env("PEEK_TITLE", &title);
@@ -107,6 +113,10 @@ fn main() -> ExitCode {
         signal => 128 + signal,
     };
     let _ = wire::tell(&dir, &wire::end(run, told, why.as_deref()));
+    if told != 0 && hold::touched() {
+        eprintln!("peek: a person had the app in their hands during this run");
+    }
+    drop(holds);
     ExitCode::from(code as u8)
 }
 
@@ -336,9 +346,12 @@ fn pass_signals_on() {
         STOPPED.store(signal, Ordering::Relaxed);
         // SAFETY: `kill` may be called in a signal handler.
         unsafe { libc::kill(CHILD.load(Ordering::Relaxed), signal) };
+        // One that is held hears it only once it goes on.
+        hold::let_go();
     }
     extern "C" fn stay(signal: libc::c_int) {
         STOPPED.store(signal, Ordering::Relaxed);
+        hold::let_go();
     }
     // SAFETY: handlers that only store a number and call `kill`.
     unsafe {

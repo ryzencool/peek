@@ -13,3 +13,17 @@
 "large" = "大";
 "permission" = "允许录屏后，这里会显示正在测试的 App";
 "allow" = "去允许…";
+"hold" = "暂停";
+"go" = "继续";
+"held" = "已暂停";
+"touched" = "你动过之后失败";
+"replay" = "回放";
+"play" = "播放";
+"pause" = "暂停播放";
+"compare" = "和上次通过时对比";
+"then" = "上次通过";
+"now" = "这次";
+"export" = "复制成视频";
+"exported" = "已复制";
+"recent" = "最近的测试";
+"record" = "录下测试过程";

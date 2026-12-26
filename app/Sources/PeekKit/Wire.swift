@@ -80,12 +80,15 @@ nonisolated enum Order: Equatable {
     case front
     /// Back behind; the front goes to that app.
     case back(Int32)
+    /// Leave pictures of your window in that folder, as it changes.
+    case film(String)
 
     var text: String {
         switch self {
         case .hello: "hello"
         case .front: "front"
         case .back(let next): "back \(next)"
+        case .film(let folder): "film \(folder)"
         }
     }
 }
@@ -140,11 +143,20 @@ final class Wire {
 
     /// False when that app has no helper.
     @discardableResult
-    func tell(_ pid: Int32, _ order: Order) -> Bool {
+    func tell(_ pid: Int32, _ order: Order) -> Bool { send(order.text, to: apps.appending(path: "\(pid).sock")) }
+
+    private func socket(of run: Int32) -> URL { folder.appending(path: "runs/\(run).sock") }
+
+    /// Whether that `peek` can hold its test.
+    func holds(_ run: Int32) -> Bool { FileManager.default.fileExists(atPath: socket(of: run).path) }
+
+    func tell(run: Int32, _ order: String) -> Bool { send(order, to: socket(of: run)) }
+
+    private func send(_ text: String, to file: URL) -> Bool {
         let socket = Self.open()
         defer { Darwin.close(socket) }
-        let text = Array(order.text.utf8)
-        return Self.with(address: apps.appending(path: "\(pid).sock").path) {
+        let text = Array(text.utf8)
+        return Self.with(address: file.path) {
             sendto(socket, text, text.count, MSG_DONTWAIT, $0, $1)
         } == text.count
     }
@@ -158,7 +170,7 @@ final class Wire {
     }
 
     private nonisolated static func open() -> Int32 {
-        let new = socket(AF_UNIX, SOCK_DGRAM, 0)
+        let new = Darwin.socket(AF_UNIX, SOCK_DGRAM, 0)
         _ = fcntl(new, F_SETFD, FD_CLOEXEC)
         return new
     }

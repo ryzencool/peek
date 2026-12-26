@@ -24,7 +24,16 @@ protocol DeviceTool: AnyObject {
     /// as far as the tool knows.
     var told: (([Device], [Uses.Use]) -> Void)? { get set }
     func start()
+    /// A run goes on, which may open something any moment.
+    var isAwaited: Bool { get set }
     func screen(of id: String) -> DeviceScreen
+}
+
+extension DeviceTool {
+    var isAwaited: Bool {
+        get { false }
+        set {}
+    }
 }
 
 /// Which of the devices there are are worth a picture: those a tool uses, and

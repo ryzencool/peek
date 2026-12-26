@@ -32,7 +32,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         let main = peek.sessions.main?.id
         for session in peek.sessions.all {
             let item = add(menu, session.title) { [peek] in peek.pressed(session.id) }
-            item.image = Self.image(session)
+            item.image = Self.image(session.phase, front: session.front)
             if session.phase == .running, session.source == nil { item.isEnabled = false }
             if session.id == main, item.isEnabled { shortcut(item) }
         }
@@ -57,7 +57,18 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         }
         apps.submenu = list
         menu.addItem(apps)
+        let last = peek.records.all().prefix(12)
+        if !last.isEmpty {
+            let recent = NSMenuItem(title: text("recent"), action: nil, keyEquivalent: "")
+            let list = NSMenu()
+            for record in last {
+                add(list, record.about.title) { [peek] in peek.replay(record) }.image = Self.image(record.about.passed == true ? .passed : .failed(nil))
+            }
+            recent.submenu = list
+            menu.addItem(recent)
+        }
         menu.addItem(.separator())
+        add(menu, text("record")) { [peek] in peek.isRecording.toggle() }.state = peek.isRecording ? .on : .off
         let login = add(menu, text("login")) {
             let service = SMAppService.mainApp
             try? service.status == .enabled ? service.unregister() : service.register()
@@ -74,8 +85,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         guard let session = peek.sessions[id], let tile = peek.stage[id] else { return menu }
         if tile.model.comes {
             shortcut(add(menu, text(session.front ? "back" : "front")) { [peek] in peek.pressed(id) })
-            menu.addItem(.separator())
         }
+        if tile.model.acts.contains(.hold) { add(menu, text(tile.model.held ? "go" : "hold")) { [peek] in peek.hold(id) } }
+        if tile.model.acts.contains(.replay) { add(menu, text("replay")) { [peek] in peek.replay(id) } }
+        if menu.numberOfItems > 0 { menu.addItem(.separator()) }
         for (name, size) in [("small", 200.0), ("medium", Layout.size), ("large", 400.0)] {
             let item = add(menu, text(name)) { [peek] in peek.stage.setSize(size) }
             item.state = abs(peek.stage.size - size) < 1 ? .on : .off
@@ -101,10 +114,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         return item
     }
 
-    private static func image(_ session: Session) -> NSImage? {
+    private static func image(_ phase: Session.Phase, front: Bool = false) -> NSImage? {
         let (name, color): (String, NSColor) =
-            switch session.phase {
-            case .running: (session.front ? "pip.exit" : "circle.fill", .systemBlue)
+            switch phase {
+            case .running: (front ? "pip.exit" : "circle.fill", .systemBlue)
             case .passed: ("checkmark.circle.fill", .systemGreen)
             case .failed: ("xmark.circle.fill", .systemRed)
             }

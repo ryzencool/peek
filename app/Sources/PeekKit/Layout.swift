@@ -40,7 +40,7 @@ nonisolated enum Layout {
     static let margin = 16.0
     /// What stays of a tucked picture.
     static let tab = 28.0
-    static let pill = CGSize(width: 132, height: 40)
+    static let pill = CGSize(width: 160, height: 40)
     /// The side of a square as large as the picture: a tall window and a
     /// wide one take the same room.
     static let sizes = 150.0...720.0
