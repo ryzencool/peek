@@ -55,8 +55,64 @@ final class Pages: DeviceTool {
     }
 }
 
+/// A page, by what developer tools can do with it.
+protocol PageTools: DeviceScreen {
+    /// As the page counts.
+    var size: CGSize { get }
+    func send(_ method: String, _ parameters: [String: Any])
+}
+
+extension PageTools {
+    func touch(_ move: Move, _ point: CGPoint, fromEdge: Bool) {
+        let type = switch move {
+        case .down: "mousePressed"
+        case .move: "mouseMoved"
+        case .up: "mouseReleased"
+        }
+        send("Input.dispatchMouseEvent", [
+            "type": type, "x": point.x * size.width, "y": point.y * size.height, "button": "left",
+            "buttons": move == .up ? 0 : 1, "clickCount": move == .move ? 0 : 1,
+        ])
+    }
+
+    func wheel(_ point: CGPoint, _ dx: Double, _ dy: Double) {
+        send("Input.dispatchMouseEvent", [
+            "type": "mouseWheel", "x": point.x * size.width, "y": point.y * size.height, "deltaX": dx, "deltaY": dy,
+        ])
+    }
+
+    func key(_ key: Key, down: Bool) {
+        guard let name = key.name else { return }
+        var p: [String: Any] = ["type": down ? "keyDown" : "keyUp", "key": name]
+        if let code = key.windows { p["windowsVirtualKeyCode"] = code }
+        if let text = key.text, down { p["text"] = text }
+        send("Input.dispatchKeyEvent", p)
+    }
+}
+
+/// One picture of a page, as developer tools film it.
+nonisolated struct PageFrame: @unchecked Sendable {
+    let session: Int
+    let size: CGSize?
+    let picture: Picture?
+
+    init?(_ m: [String: Any], _ decoder: Decoder) {
+        guard m["method"] as? String == "Page.screencastFrame", let p = m["params"] as? [String: Any],
+            let session = p["sessionId"] as? Int
+        else { return nil }
+        self.session = session
+        let about = p["metadata"] as? [String: Any]
+        if let w = about?["deviceWidth"] as? Double, let h = about?["deviceHeight"] as? Double {
+            size = CGSize(width: w, height: h)
+        } else {
+            size = nil
+        }
+        picture = (p["data"] as? String).flatMap { Data(base64Encoded: $0) }.flatMap(decoder.picture(jpeg:))
+    }
+}
+
 /// The page a browser opened last, as developer tools see it.
-final class PageScreen: DeviceScreen {
+final class PageScreen: PageTools {
     let id: String
     var source: Source { .device(id) }
     var show: ((Picture) -> Void)?
@@ -66,7 +122,7 @@ final class PageScreen: DeviceScreen {
     private var page: URL?
     private var socket: URLSessionWebSocketTask?
     private var loop: Task<Void, Never>?
-    private var size = CGSize(width: 1280, height: 720)
+    private(set) var size = CGSize(width: 1280, height: 720)
     private var sent = 0
     private let decoder = Decoder()
 
@@ -130,15 +186,11 @@ final class PageScreen: DeviceScreen {
         return url
     }
 
-    nonisolated struct Frame: @unchecked Sendable {
-        let session: Int
-        let size: CGSize?
-        let picture: Picture?
-    }
-
     private func got(_ data: Data) async {
         let decoder = decoder
-        let frame = await Task.detached(priority: .userInitiated) { Self.frame(data, decoder) }.value
+        let frame = await Task.detached(priority: .userInitiated) {
+            ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any]).flatMap { PageFrame($0, decoder) }
+        }.value
         guard let frame else { return }
         // The next comes once this one is taken.
         send("Page.screencastFrameAck", ["sessionId": frame.session])
@@ -146,49 +198,9 @@ final class PageScreen: DeviceScreen {
         if let picture = frame.picture, loop != nil { show?(picture) }
     }
 
-    private nonisolated static func frame(_ data: Data, _ decoder: Decoder) -> Frame? {
-        guard let m = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-            m["method"] as? String == "Page.screencastFrame", let p = m["params"] as? [String: Any],
-            let session = p["sessionId"] as? Int
-        else { return nil }
-        let about = p["metadata"] as? [String: Any]
-        var size: CGSize?
-        if let w = about?["deviceWidth"] as? Double, let h = about?["deviceHeight"] as? Double { size = CGSize(width: w, height: h) }
-        let jpeg = (p["data"] as? String).flatMap { Data(base64Encoded: $0) }
-        return Frame(session: session, size: size, picture: jpeg.flatMap(decoder.picture(jpeg:)))
-    }
-
-    private func send(_ method: String, _ parameters: [String: Any]) {
+    func send(_ method: String, _ parameters: [String: Any]) {
         sent += 1
         guard let data = try? JSONSerialization.data(withJSONObject: ["id": sent, "method": method, "params": parameters]) else { return }
         socket?.send(.string(String(decoding: data, as: UTF8.self))) { _ in }
-    }
-
-    // MARK: The mouse, and keys
-
-    func touch(_ move: Move, _ point: CGPoint, fromEdge: Bool) {
-        let type = switch move {
-        case .down: "mousePressed"
-        case .move: "mouseMoved"
-        case .up: "mouseReleased"
-        }
-        send("Input.dispatchMouseEvent", [
-            "type": type, "x": point.x * size.width, "y": point.y * size.height, "button": "left",
-            "buttons": move == .up ? 0 : 1, "clickCount": move == .move ? 0 : 1,
-        ])
-    }
-
-    func wheel(_ point: CGPoint, _ dx: Double, _ dy: Double) {
-        send("Input.dispatchMouseEvent", [
-            "type": "mouseWheel", "x": point.x * size.width, "y": point.y * size.height, "deltaX": dx, "deltaY": dy,
-        ])
-    }
-
-    func key(_ key: Key, down: Bool) {
-        guard let name = key.name else { return }
-        var p: [String: Any] = ["type": down ? "keyDown" : "keyUp", "key": name]
-        if let code = key.windows { p["windowsVirtualKeyCode"] = code }
-        if let text = key.text, down { p["text"] = text }
-        send("Input.dispatchKeyEvent", p)
     }
 }

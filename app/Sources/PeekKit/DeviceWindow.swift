@@ -56,6 +56,7 @@ final class DeviceWindow {
         guard session != nil else { return }
         session = nil
         view.letGo()
+        view.screen?.letGo()
         view.screen = nil
         shadow.remove()
         panel.orderOut(nil)
@@ -134,7 +135,7 @@ final class DeviceView: NSView {
     /// Two fingers on the trackpad are one that drags on the device; how it
     /// glides on is up to the device.
     override func scrollWheel(with event: NSEvent) {
-        if kind == .page {
+        if kind.isPage {
             screen?.wheel(place(event), -event.scrollingDeltaX, -event.scrollingDeltaY)
             return
         }

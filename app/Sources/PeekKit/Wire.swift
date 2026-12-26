@@ -175,7 +175,7 @@ final class Wire {
         return new
     }
 
-    private nonisolated static func with<R>(address path: String, _ use: (UnsafePointer<sockaddr>, socklen_t) -> R) -> R {
+    nonisolated static func with<R>(address path: String, _ use: (UnsafePointer<sockaddr>, socklen_t) -> R) -> R {
         var a = sockaddr_un()
         a.sun_family = sa_family_t(AF_UNIX)
         withUnsafeMutableBytes(of: &a.sun_path) { room in

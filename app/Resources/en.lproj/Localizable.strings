@@ -16,6 +16,7 @@
 "hold" = "Pause";
 "go" = "Continue";
 "held" = "Paused";
+"yours" = "Your turn";
 "touched" = "Failed after you took over";
 "replay" = "Watch again";
 "play" = "Play";

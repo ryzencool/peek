@@ -23,6 +23,8 @@ final class TileModel {
     /// Whether its test can be held, and is.
     var holds = false
     var held = false
+    /// It waits for the person, where that has it.
+    var isYours = false
     /// Whether there is something to watch again.
     var replays = false
     /// The person had it in their hands: why it failed may be that.
@@ -71,6 +73,7 @@ struct Chrome: View {
         .animation(.spring(response: 0.42, dampingFraction: 0.62), value: model.phase)
         .animation(.easeOut(duration: 0.12), value: model.sizes)
         .animation(.spring(response: 0.32, dampingFraction: 0.7), value: model.held)
+        .animation(.spring(response: 0.32, dampingFraction: 0.7), value: model.isYours)
     }
 
     // MARK: The picture
@@ -81,6 +84,8 @@ struct Chrome: View {
                 badge("checkmark", .green, text("passed"))
             } else if model.held, !controls {
                 badge("pause.fill", nil, text("held"))
+            } else if model.isYours, !controls {
+                badge("hand.raised.fill", nil, text("yours"))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

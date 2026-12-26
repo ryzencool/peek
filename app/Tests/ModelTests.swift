@@ -388,6 +388,33 @@ extension Sessions {
         #expect(PageScreen.page(list([page("http://x/", "ws://elsewhere.com/a")])) == nil, "only this Mac")
     }
 
+    @Test func egoSaysWhatItsAgentsHave() {
+        let word = { (text: String) in EgoLine.word(Data(text.utf8)) { _ in Decoder() } }
+        guard case .spaces(let all) = word("""
+            {"spaces": [{"id": 0, "name": "Mine", "ownership": "user"}, {"id": 3, "name": "trip", "ownership": "agent", "recentTabTitles": ["Flights"]},
+            {"id": 4, "name": "", "ownership": "agentDelegatedToUser"}]}
+            """) else { return #expect(Bool(false)) }
+        #expect(all == [.init(id: 3, name: "trip", isYours: false, titles: ["Flights"]), .init(id: 4, name: "ego", isYours: true, titles: [])])
+        guard case .tabs(3, "b") = word(#"{"space": 3, "tabs": [{"targetId": "a", "active": false}, {"targetId": "b", "active": true}]}"#),
+            case .tabs(3, nil) = word(#"{"space": 3, "tabs": null}"#),
+            case .answer(101, "s") = word(#"{"id": 101, "result": {"sessionId": "s"}}"#),
+            case .left("s") = word(#"{"method": "Target.detachedFromTarget", "params": {"sessionId": "s"}}"#),
+            word("{") == nil, word(#"{"method": "Page.screencastVisibilityChanged", "sessionId": "s"}"#) == nil
+        else { return #expect(Bool(false)) }
+    }
+
+    @Test func anAgentsSpaceIsNoRuns() {
+        var sessions = Sessions()
+        var space = Device(id: "ego-3", name: "trip", kind: .space)
+        sessions.hear(.run(7, title: "a", folder: "/p", device: ""))
+        sessions.hear(.run(8, title: "b", folder: "/p", device: "trip"))
+        sessions.see([space], used: ["ego-3"], busy: ["ego-3"])
+        #expect(sessions.all.first { $0.device == "ego-3" }?.run == 0)
+        space.isYours = true
+        sessions.see([space], used: ["ego-3"], busy: ["ego-3"])
+        #expect(sessions.all.first { $0.device == "ego-3" }?.isYours == true)
+    }
+
     @Test func aDeviceIsShownWhileItIsUsed() {
         var uses = Uses()
         let start = Date(timeIntervalSince1970: 1000)

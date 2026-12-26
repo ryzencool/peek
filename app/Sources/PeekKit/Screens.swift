@@ -6,6 +6,7 @@ import Foundation
 protocol DeviceScreen: Feed {
     /// The person takes it in their hands: touches will come.
     func take()
+    func letGo()
     /// `point` on the picture, from 0 to 1, y down; `fromEdge` when it began
     /// at the lower edge, as a finger that goes home does.
     func touch(_ move: Move, _ point: CGPoint, fromEdge: Bool)
@@ -20,6 +21,7 @@ enum Move: String { case down = "Down", move = "Move", up = "Up" }
 extension DeviceScreen {
     var frame: CGRect? { nil }
     func take() {}
+    func letGo() {}
     func wheel(_ point: CGPoint, _ dx: Double, _ dy: Double) {}
     func back() {}
 }

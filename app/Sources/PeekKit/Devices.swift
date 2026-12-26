@@ -1,14 +1,21 @@
 import Foundation
 
-/// A simulator, an emulator, a phone, or a page in Chromium.
+/// A simulator, an emulator, a phone, a page in Chromium, or a space an agent
+/// has in the person's own browser.
 nonisolated struct Device: Equatable, Sendable {
-    enum Kind: Sendable { case ios, android, page }
+    enum Kind: Sendable {
+        case ios, android, page, space
+
+        var isPage: Bool { self == .page || self == .space }
+    }
 
     let id: String
     var name: String
     var kind = Kind.ios
     /// The run that started it, for one that is that run's alone.
     var run: Int32?
+    /// It waits for the person, who has it in hand elsewhere.
+    var isYours = false
 
     /// Whether a command that says `word` means this one.
     func answers(to word: String) -> Bool {
@@ -27,9 +34,12 @@ protocol DeviceTool: AnyObject {
     /// A run goes on, which may open something any moment.
     var isAwaited: Bool { get set }
     func screen(of id: String) -> DeviceScreen
+    /// To where the person has it in hand.
+    func open(_ id: String)
 }
 
 extension DeviceTool {
+    func open(_ id: String) {}
     var isAwaited: Bool {
         get { false }
         set {}

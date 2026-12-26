@@ -6,7 +6,7 @@ import Carbon.HIToolbox
 
 /// Each runs by itself, with sockets of its own: scripts/e2e.sh runs them
 /// side by side.
-let scenarios: [(String, () async -> Void)] = [("one", one), ("many", many), ("failure", failure), ("recorded", withoutHelper), ("device", device), ("pages", pages), ("several", several), ("replay", replay), ("left-held", leftHeld), ("devices", devices), ("look", look), ("motion", motion), ("tabs", tabs), ("front", front)]
+let scenarios: [(String, () async -> Void)] = [("one", one), ("many", many), ("failure", failure), ("recorded", withoutHelper), ("device", device), ("pages", pages), ("spaces", spaces), ("several", several), ("replay", replay), ("left-held", leftHeld), ("devices", devices), ("look", look), ("motion", motion), ("tabs", tabs), ("front", front)]
 
 func scenario() async {
     // The person may turn to another app meanwhile; never to one of these.
@@ -494,6 +494,114 @@ func several() async {
     await until("and it goes with the run", 25) { stage.tiles.isEmpty && !run.isRunning }
 }
 
+/// What an agent does in a browser of the person's own.
+func spaces() async {
+    guard ProcessInfo.processInfo.environment["PEEK_EGO"] == nil else { return await realSpaces() }
+    let stage = peek.stage, folder = peek.wire.folder
+    func space(_ id: Int, _ name: String, _ owner: String = "agent", tab: String = "a") -> String {
+        "{\"id\": \(id), \"name\": \"\(name)\", \"ownership\": \"\(owner)\", \"tab\": \"\(tab)\", \"recentTabTitles\": [\"\(tab)\"]}"
+    }
+    let state = { (all: [String]) in
+        try? Data("[\(all.joined(separator: ","))]".utf8).write(to: folder.appending(path: "ego.json"), options: .atomic)
+    }
+    let own = space(1, "Private", "user"), old = space(2, "left")
+    for (i, color) in [NSColor.systemIndigo, .systemTeal].enumerated() {
+        screenshot(color, "\(i + 1)", folder.appending(path: "\(i).jpg"), size: CGSize(width: 1000, height: 528))
+    }
+    state([own, old])
+    let told = { () -> [[String: Any]] in
+        ((try? String(contentsOf: folder.appending(path: "told.jsonl"), encoding: .utf8)) ?? "").split(separator: "\n")
+            .compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+    }
+    let asked = { (method: String) in told().filter { $0["method"] as? String == method }.compactMap { $0["params"] as? [String: Any] } }
+    guard await until("Peek finds the agent's space, and not the person's", 12, { peek.allDevices.map(\.name) == ["left"] }) else { return }
+    await wait(0.6)
+    check("one left before is let be", peek.sessions.all.isEmpty)
+
+    state([own, old, space(3, "research")])
+    guard await until("a new one shows", 6, { stage.tiles.first?.isShown == true }) else { return }
+    let tile = stage.tiles[0]
+    await until("it rests", 2) { stage.isStill }
+    check("called by its name, in its shape", tile.model.title == "research" && abs(tile.aspect - 1000.0 / 528) < 0.01, "\(tile.model.title) \(tile.aspect)")
+    let shown = { () -> IOSurface? in if case .picture(let p) = tile.view.picture.canvas.content { p.surface } else { nil } }
+    var first = shown()
+    await until("live", 3) { shown() != nil && shown() !== first }
+    await picture("space-1", tile.panel)
+
+    await click(tile)
+    await until("a click brings it large", 2) { peek.hands.session == tile.id && tile.model.front && stage.isStill }
+    await until("sharper there", 2) { asked("Page.startScreencast").last?["maxWidth"] as? Int == 1920 }
+    let hands = peek.hands.frame, window = peek.hands.window
+    await click(window, CGPoint(x: hands.minX + hands.width * 0.25, y: hands.maxY - hands.height * 0.75))
+    await until("the mouse is the page's", 2) { asked("Input.dispatchMouseEvent").count >= 2 }
+    let at = asked("Input.dispatchMouseEvent").first ?? [:]
+    check("where it points", abs((at["x"] as? Double ?? 0) - 1458 / 4) < 3 && abs((at["y"] as? Double ?? 0) - 770 * 0.75) < 3, "\(at)")
+
+    // The person takes over in the browser itself, or the agent asks them to.
+    state([own, old, space(3, "research", "agentDelegatedToUser")])
+    await until("in the person's control, it leaves their hands here", 4) { tile.model.isYours && !tile.model.front && stage.isStill && !window.isVisible }
+    await wait(0.4)
+    await picture("space-2-yours", tile.panel)
+    let count = asked("Input.dispatchMouseEvent").count
+    await click(tile)
+    await wait(0.5)
+    check("a click takes nothing", peek.hands.session == nil && !tile.model.front && asked("Input.dispatchMouseEvent").count == count)
+    state([own, old, space(3, "research")])
+    await until("the agent has it again", 3) { !tile.model.isYours }
+    first = shown()
+    await until("and it is live again", 3) { shown() !== first }
+
+    state([own, old, space(3, "research", tab: "b")])
+    await until("it follows the agent to another tab", 3) { asked("Target.attachToTarget").last?["targetId"] as? String == "3-b" }
+    check("and leaves nothing behind", asked("Target.detachFromTarget").count == asked("Target.attachToTarget").count - 1,
+        "\(asked("Target.attachToTarget").count) \(asked("Target.detachFromTarget").count)")
+
+    // The browser goes, and comes back.
+    let pid = { (try? String(contentsOf: folder.appending(path: "ego.pid"), encoding: .utf8)).flatMap { Int32($0) } }
+    if let pid = pid() { kill(pid, SIGKILL) }
+    await until("the browser gone, so is it", 3) { stage.tiles.isEmpty }
+    await until("the browser back, it is there to choose", 8) { peek.allDevices.map(\.name) == ["left", "research"] }
+    if let device = peek.allDevices.last { peek.watch(device) }
+    await until("and shows", 4) { stage.tiles.first?.isShown == true }
+    state([own])
+    await until("the agent done, it goes", 4) { stage.tiles.isEmpty }
+    check("nothing of it is kept", peek.records.all().isEmpty)
+    check("nor was the person's own space ever asked for", !told().contains { $0["space"] as? Int == 1 })
+}
+
+/// In a real ego lite: whatever an agent does there meanwhile, for a while.
+func realSpaces() async {
+    let stage = peek.stage
+    guard await until("an agent's space shows", 25, { stage.tiles.first?.isShown == true }) else { return }
+    let tile = stage.tiles[0]
+    await until("it rests", 3) { stage.isStill }
+    var frames = 0
+    let show = tile.feed?.show
+    tile.feed?.show = { frames += 1; show?($0) }
+    let used = cpu()
+    await wait(4)
+    say("  \(tile.model.title): \(tile.view.picture.canvas.size), \(frames / 4) a second, \(String(format: "%.1f", (cpu() - used) * 25)) % of a core here")
+    check("live", frames > 20)
+    await picture("space-real-1", tile.panel)
+    await click(tile)
+    await until("a click brings it large", 2) { peek.hands.session == tile.id && tile.model.front && stage.isStill }
+    frames = 0
+    await wait(1)
+    say("  in hand: \(tile.view.picture.canvas.size), \(frames) a second")
+    let hands = peek.hands.frame
+    let from = CGPoint(x: hands.minX + 14 / 900 * hands.width, y: hands.maxY - 86 / 524 * hands.height)
+    await click(peek.hands.window, from)
+    await wait(0.6)
+    await picture("space-real-2-hands", peek.hands.window)
+    await click(tile)
+    await until("a click sends it back", 2) { stage.isStill && !tile.model.front }
+    await until("handed to the person", 25) { tile.model.isYours }
+    await until("and back to the agent", 15) { !tile.model.isYours }
+    frames = 0
+    await until("live again", 5) { frames > 10 }
+    await until("done, it goes", 20) { stage.tiles.isEmpty }
+}
+
 /// The devices there really are on this Mac right now, only looked at.
 func devices() async {
     let stage = peek.stage
@@ -513,15 +621,15 @@ func devices() async {
 }
 
 /// A picture as large as a phone's screen.
-func screenshot(_ color: NSColor, _ text: String, _ file: URL) {
+func screenshot(_ color: NSColor, _ text: String, _ file: URL, size: CGSize = CGSize(width: 1206, height: 2622)) {
     let bitmap = NSBitmapImageRep(
-        bitmapDataPlanes: nil, pixelsWide: 1206, pixelsHigh: 2622, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+        bitmapDataPlanes: nil, pixelsWide: Int(size.width), pixelsHigh: Int(size.height), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
         isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
     color.setFill()
-    CGRect(x: 0, y: 0, width: 1206, height: 2622).fill()
-    text.draw(at: CGPoint(x: 400, y: 1000), withAttributes: [.font: NSFont.boldSystemFont(ofSize: 700), .foregroundColor: NSColor.white])
+    CGRect(origin: .zero, size: size).fill()
+    text.draw(at: CGPoint(x: size.width / 3, y: size.height * 0.38), withAttributes: [.font: NSFont.boldSystemFont(ofSize: size.height * 0.27), .foregroundColor: NSColor.white])
     NSGraphicsContext.restoreGraphicsState()
     try? bitmap.representation(using: .jpeg, properties: [:])?.write(to: file)
 }

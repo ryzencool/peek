@@ -183,6 +183,8 @@ let tools: [DeviceTool] = switch only {
 case "device": [Argent()]
 case "pages", "replay": [Pages()]
 case "devices": Peek.allTools
+// With PEEK_EGO, the ego lite of that name; or a stand-in for its command.
+case "spaces": [ProcessInfo.processInfo.environment["PEEK_EGO"].map { Ego(bundle: $0) } ?? Ego(tool: URL(filePath: toy + "/ego.mjs"))]
 default: []
 }
 let peek = Peek(tools: tools, defaults: defaults)

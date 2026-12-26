@@ -37,6 +37,8 @@ nonisolated struct Session: Identifiable, Equatable {
     /// Whether the app has the helper, and comes forward from inside.
     var helped = false
     var front = false
+    /// It waits for the person, who has it in hand elsewhere.
+    var isYours = false
 
     var pid: Int32? { if case .app(let pid) = source { pid } else { nil } }
     var device: String? { source?.device }
@@ -168,15 +170,19 @@ nonisolated struct Sessions {
                 opened(all[run])
             } else if let own {
                 all[own].title = device.name
+                all[own].isYours = device.isYours
             } else if used.contains(device.id) {
                 start(key: "device\n" + device.id, title: device.name, run: 0)
                 all[all.count - 1].source = source
+                all[all.count - 1].isYours = device.isYours
                 opened(all[all.count - 1])
             }
         }
     }
 
     private func drives(_ session: Session, _ device: Device, _ devices: [Device], _ busy: Set<String>) -> Bool {
+        // What an agent does in the person's browser is no run's.
+        guard device.kind != .space else { return false }
         if let run = device.run { return run == session.run }
         guard session.source == nil, let wants = session.wants else { return false }
         switch wants {

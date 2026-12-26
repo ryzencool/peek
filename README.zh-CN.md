@@ -10,7 +10,7 @@
 
 <img src="docs/peek.png" width="720" alt="Peek 的悬浮窗：一个正在跑的测试，一个失败的测试">
 
-能看的有：[NSH](https://github.com/longbridge/nsh) 用 `nsh test` 测的 Mac App、Electron App、iOS 模拟器、Android 模拟器和手机、[Playwright](https://playwright.dev) 和 Puppeteer 开的无窗口浏览器，以及 [Argent](https://github.com/software-mansion/argent) 操作的一切；其他 App 也可以从菜单栏里选来看。
+能看的有：[NSH](https://github.com/longbridge/nsh) 用 `nsh test` 测的 Mac App、Electron App、iOS 模拟器、Android 模拟器和手机、[Playwright](https://playwright.dev) 和 Puppeteer 开的无窗口浏览器，以及 [Argent](https://github.com/software-mansion/argent) 操作的一切、Agent 在 [ego lite](https://github.com/citrolabs/ego-lite) 里开的页面；其他 App 也可以从菜单栏里选来看。
 
 ## 用法
 
@@ -31,6 +31,8 @@ peek argent e2e run checkout
 ```
 
 Argent 在用的设备不用加命令，自己出现，三分钟没人用自己消失。其他开着的设备都在菜单里。
+
+ego lite 开着时，Agent 在里面的任务空间也自己出现。出现 ✋ 是轮到你操作了，点一下切到 ego lite。你自己的空间从不显示；ego lite 里的画面从不录制，因为里面登录的是你的账号。
 
 点一下设备，它就放大到手里，不用开 Device Hub：鼠标是手指，两指滑动是滚动，键盘直接打字。iOS 从底边往上划回主屏，Android 点右键是返回。点别处就放回去。iOS 模拟器看画面不需要 Argent，触摸需要；网页直接收鼠标和键盘。
 
@@ -73,7 +75,7 @@ scripts/install.sh    # 编译，装到“应用程序”，并把 peek 命令�
 - `cli/agent/`：联络员，跑在被测 App 里面。`nsh test` 的 App 不能从外面切到前台（没有激活资格，窗口还在桌面之下），只能从里面切。它还把窗口的图层编号告诉 Peek，Peek 直接显示这些图层：不录屏、不复制、不占 CPU，窗口在哪里都是活的。
 - 暂停：停住的是给 App 发指令的程序，不是 App，它们看的时钟也跟着停（`cli/src/hold.rs`、`cli/agent/loader.c`）。Peek 要是没了，测试自己接着跑。
 - `app/`（Swift）：Peek 本身。`Sessions` 是哪些测试在跑，`Layout` 和 `Spring` 是画面放在哪、怎么过去，`Stage` 是鼠标，`Tabs` 是标签，`Flight` 是画面飞到真窗口的那一段，`Mirror` 是没有联络员的 App 的录屏。
-- 操作设备的工具各是一个适配器，即 `Devices.swift` 里的 `DeviceTool`：有哪些设备、各是什么时候用的、画面和触摸从哪走。`Simulators.swift` 直接显示模拟器画图的那块内存，不复制；`Android.swift` 向 `adb` 服务要屏幕的视频；`Pages.swift` 通过开发者工具找到测试启动的无窗口 Chromium；`Argent.swift` 问 Argent 自己的服务。看的时候从不启动设备或服务。
+- 操作设备的工具各是一个适配器，即 `Devices.swift` 里的 `DeviceTool`：有哪些设备、各是什么时候用的、画面和触摸从哪走。`Simulators.swift` 直接显示模拟器画图的那块内存，不复制；`Android.swift` 向 `adb` 服务要屏幕的视频；`Pages.swift` 通过开发者工具找到测试启动的无窗口 Chromium；`Argent.swift` 问 Argent 自己的服务；`Ego.swift` 让 ego lite 里的一小段脚本转来 Agent 空间的画面，Peek 一走它就结束。看的时候从不启动设备或服务。
 - Playwright 启动的无窗口 Chromium 本来只有它自己看得见；经过 `peek` 时会多开一个调试端口，只对本机开放。
 - 三者用 `~/.peek` 里的 Unix 套接字说话，每条消息一行 JSON，谁也不等谁：Peek 不在，测试照跑。
 

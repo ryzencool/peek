@@ -10,7 +10,7 @@ Tests go on in the background while a small live picture of the app or device fl
 
 <img src="docs/peek.png" width="720" alt="Peek's floating window over a running test, and over one that failed">
 
-It shows Mac apps tested with [NSH](https://github.com/longbridge/nsh)'s `nsh test`, Electron apps, iOS simulators, Android emulators and phones, and the browsers [Playwright](https://playwright.dev) and Puppeteer run without a window; and whatever [Argent](https://github.com/software-mansion/argent) drives. Any other app can be watched from the menu bar.
+It shows Mac apps tested with [NSH](https://github.com/longbridge/nsh)'s `nsh test`, Electron apps, iOS simulators, Android emulators and phones, and the browsers [Playwright](https://playwright.dev) and Puppeteer run without a window; and whatever [Argent](https://github.com/software-mansion/argent) drives, or agents do in [ego lite](https://github.com/citrolabs/ego-lite). Any other app can be watched from the menu bar.
 
 ## Use
 
@@ -31,6 +31,8 @@ peek argent e2e run checkout
 ```
 
 A device that Argent uses shows without any command, and goes three minutes after it was used last. Every other that runs is in the menu.
+
+So does a task space of an agent in ego lite, while that runs. ✋ means it is your turn there: a click brings ego lite to the front. Your own spaces are never shown, and nothing from ego lite is recorded, as agents are signed in there as you are.
 
 Click a device to take it in your own hands, large, without Device Hub: the mouse is a finger, two fingers scroll, and the keyboard types. A swipe up from the lower edge goes home on iOS; the right mouse button is Back on Android. Click elsewhere to send it back. On an iOS simulator, touches need Argent; the picture does not. A page takes the mouse and the keyboard as they are.
 
@@ -73,7 +75,7 @@ scripts/install.sh    # Peek.app in /Applications, `peek` in ~/.local/bin
 - `cli/agent/` is that helper. An app run by `nsh test --headless` cannot be brought forward from outside: it may not become active, and its windows lie below the desktop. From inside it can. The helper also tells Peek the ids of its windows' layers, and Peek shows those layers themselves: nothing is recorded or copied.
 - Holding a test stops the programs that give the app its orders, not the app; and the clock those go by stands still meanwhile (`cli/src/hold.rs`, `cli/agent/loader.c`). Should Peek go away, the test goes on by itself.
 - `app/` (Swift) is Peek.
-- A tool that drives devices is an adapter, `DeviceTool` in `app/Sources/PeekKit/Devices.swift`: which devices there are, when each was used, and its screen and touches. `Simulators.swift` shows the memory a simulator draws to, without a copy; `Android.swift` asks the `adb` server for a film of the screen; `Pages.swift` finds the headless Chromium a run started, by its developer tools; `Argent.swift` asks Argent's own server. Looking never starts a device or a service.
+- A tool that drives devices is an adapter, `DeviceTool` in `app/Sources/PeekKit/Devices.swift`: which devices there are, when each was used, and its screen and touches. `Simulators.swift` shows the memory a simulator draws to, without a copy; `Android.swift` asks the `adb` server for a film of the screen; `Pages.swift` finds the headless Chromium a run started, by its developer tools; `Argent.swift` asks Argent's own server; `Ego.swift` has a small script in ego lite pass on what agents' spaces look like, which ends when Peek does. Looking never starts a device or a service.
 - A headless Chromium that Playwright starts can only be seen by Playwright. Under `peek` it is also given a debugging port, open to this Mac alone.
 - They talk over Unix sockets in `~/.peek`, and nobody waits for anybody: without Peek, the test runs all the same.
 

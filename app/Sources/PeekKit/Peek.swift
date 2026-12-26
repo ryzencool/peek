@@ -36,7 +36,7 @@ public final class Peek: NSObject, NSApplicationDelegate {
     /// Each device is shown by the first that has it.
     static var allTools: [DeviceTool] {
         let argent = Argent()
-        return [Simulators(argent: argent), argent, Android(), Pages()]
+        return [Simulators(argent: argent), argent, Android(), Pages(), Ego()]
     }
 
     /// What tests looked like, to watch again.
@@ -202,7 +202,10 @@ public final class Peek: NSObject, NSApplicationDelegate {
         for device in all { last[device.id] = .init(id: device.id, last: .distantPast, busy: false) }
         for use in devices.values.flatMap(\.uses) { last[use.id] = use }
         sessions.see(all, used: Set(uses.shown(Array(last.values), at: .now).map(\.id)), busy: steady)
-        if sessions.all != before { refresh() }
+        guard sessions.all != before else { return }
+        refresh()
+        // In hand here it can't be any more.
+        for session in sessions.all where session.isYours && session.front { back(session.id) }
     }
 
     /// A device, chosen from the menu.
@@ -382,6 +385,7 @@ public final class Peek: NSObject, NSApplicationDelegate {
             if model.phase != session.phase { model.phase = session.phase }
             let comes = session.phase == .running && canCome(session)
             if model.comes != comes { model.comes = comes }
+            if model.isYours != session.isYours { model.isYours = session.isYours }
             if session.front != model.front, flight == nil { tile.setFront(session.front) }
             if let pid = session.pid, let scene = scenes[pid] { tile.show(.scene(scene)) }
             let face: TileModel.Face = allowed || tile.hasPicture || session.helped || session.pid == nil ? .picture : .permission
@@ -429,7 +433,7 @@ public final class Peek: NSObject, NSApplicationDelegate {
                     let new = !tile.hasPicture || abs(tile.aspect / picture.aspect - 1) > 0.005
                     tile.show(.picture(picture))
                     if let run = self.sessions[session.id]?.run, let recording = self.recordings[run] {
-                        recording.record.about.isPhone = self.allDevices.contains { $0.id == source.device && $0.kind != .page }
+                        recording.record.about.isPhone = self.allDevices.contains { $0.id == source.device && !$0.kind.isPage }
                         recording.take(picture)
                     }
                     if self.hands.session == session.id {
@@ -506,6 +510,7 @@ public final class Peek: NSObject, NSApplicationDelegate {
             // Over: a click puts it away.
             return close(id)
         }
+        if session.isYours, let device = session.device, let tool = tool(of: device) { return tools[tool].open(device) }
         if session.front || tile.model.front { back(id) } else { front(id) }
     }
 
