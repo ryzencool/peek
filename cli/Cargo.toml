@@ -1,0 +1,10 @@
+[package]
+name = "peek"
+version = "1.0.0"
+edition = "2024"
+publish = false
+description = "Runs a command and shows the apps it tests in Peek"
+
+[dependencies]
+libc = "0.2"
+serde_json = "1"

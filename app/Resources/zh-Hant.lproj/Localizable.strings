@@ -1,0 +1,15 @@
+"front" = "切到前台";
+"back" = "放回背景";
+"close" = "關閉";
+"passed" = "通過";
+"failed" = "失敗";
+"show" = "顯示懸浮視窗";
+"hide" = "隱藏懸浮視窗";
+"watch" = "觀看其他 App";
+"login" = "登入時打開";
+"quit" = "結束 Peek";
+"small" = "小";
+"medium" = "中";
+"large" = "大";
+"permission" = "允許螢幕錄製後，這裡會顯示正在測試的 App";
+"allow" = "前往允許…";

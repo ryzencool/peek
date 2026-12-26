@@ -1,0 +1,15 @@
+"front" = "切到前台";
+"back" = "放回后台";
+"close" = "关闭";
+"passed" = "通过";
+"failed" = "失败";
+"show" = "显示悬浮窗";
+"hide" = "隐藏悬浮窗";
+"watch" = "观看其他 App";
+"login" = "登录时打开";
+"quit" = "退出 Peek";
+"small" = "小";
+"medium" = "中";
+"large" = "大";
+"permission" = "允许录屏后，这里会显示正在测试的 App";
+"allow" = "去允许…";

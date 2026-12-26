@@ -1,0 +1,15 @@
+"front" = "Bring to Front";
+"back" = "Send Back";
+"close" = "Close";
+"passed" = "Passed";
+"failed" = "Failed";
+"show" = "Show Pictures";
+"hide" = "Hide Pictures";
+"watch" = "Watch an App";
+"login" = "Open at Login";
+"quit" = "Quit Peek";
+"small" = "Small";
+"medium" = "Medium";
+"large" = "Large";
+"permission" = "To show apps under test here, Peek needs to record the screen";
+"allow" = "Allow…";

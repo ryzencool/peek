@@ -1,0 +1,412 @@
+import AppKit
+import ScreenCaptureKit
+
+/// The app: hears of tests, shows them, and brings them forward and back.
+public final class Peek: NSObject, NSApplicationDelegate {
+    private static var app: Peek?
+
+    public static func run() {
+        let peek = Peek()
+        app = peek
+        NSApplication.shared.delegate = peek
+        NSApplication.shared.setActivationPolicy(.accessory)
+        NSApplication.shared.run()
+    }
+
+    private(set) var sessions = Sessions()
+    let stage: Stage
+    let wire: Wire
+    private lazy var status = StatusMenu(self)
+    private var watcher: Watcher?
+    private var shortcut: Shortcut?
+    /// Ends of processes: a killed test says nothing.
+    private var ends: [Int32: DispatchSourceProcess] = [:]
+    /// Passed ones, and when they may go.
+    private var leaving: [Int: Task<Void, Never>] = [:]
+    private var allowed = CGPreflightScreenCaptureAccess()
+    private var asking: Task<Void, Never>?
+
+    /// How long a passed test's picture stays.
+    static let farewell = Duration.seconds(2.4)
+
+    var isHidden = false { didSet { refresh() } }
+
+    init(wire: Wire = Wire(), defaults: UserDefaults = .standard) {
+        self.wire = wire
+        stage = Stage(defaults: defaults)
+        super.init()
+        stage.come = { [weak self] in self?.pressed($0) }
+        stage.choose = { [weak self] id in
+            self?.sessions.choose(id)
+            self?.refresh()
+        }
+        stage.close = { [weak self] id in
+            guard let self else { return }
+            if self.sessions[id]?.front == true { self.back(id) }
+            self.sessions.close(id)
+            self.refresh()
+        }
+        stage.hovered = { [weak self] id, on in if !on { self?.farewell(id) } }
+        stage.menu = { [weak self] in self?.status.menu(for: $0) ?? NSMenu() }
+        stage.rested = { [weak self] in self?.stream() }
+    }
+
+    public func applicationDidFinishLaunching(_ notification: Notification) {
+        guard start() else { return NSApp.terminate(nil) }
+        _ = status
+        shortcut = Shortcut { [weak self] in
+            guard let self, let id = self.sessions.main?.id else { return }
+            self.pressed(id)
+        }
+        watcher = Watcher { [weak self] pid, title in
+            // Found, not asked for: without the permission it is let be.
+            guard let self, CGPreflightScreenCaptureAccess(), !self.sessions.all.contains(where: { $0.pid == pid }) else { return }
+            self.allowed = true
+            self.watch(pid, title)
+        }
+        allowCursors()
+    }
+
+    public func applicationWillTerminate(_ notification: Notification) {
+        for session in sessions.all where session.front { wire.tell(session.pid ?? 0, .back(before ?? 0)) }
+        wire.stop()
+    }
+
+    func start() -> Bool {
+        guard wire.listen({ [weak self] in self?.hear($0) }) else { return false }
+        wire.greet()
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(activated), name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        return true
+    }
+
+    // MARK: What is told
+
+    var heard: ((Message) -> Void)?
+
+    func hear(_ message: Message) {
+        heard?(message)
+        sessions.hear(message)
+        switch message {
+        case .run(let run, _, _): expectEnd(of: run)
+        case .app(let run, let pid, _, _, let scene):
+            if run != 0 { expectEnd(of: run) }
+            expectEnd(of: pid)
+            scenes[pid] = scene
+        case .scene(let pid, let scene): scenes[pid] = scene
+        case .last(let pid, let file):
+            keep(pid, file)
+            return
+        case .front(let pid, let front):
+            if front { arrived(pid) } else { left(pid) }
+        case .end: break
+        }
+        refresh()
+    }
+
+    /// Any app, chosen from the menu or found by the watcher.
+    func watch(_ pid: Int32, _ title: String) {
+        sessions.watch(pid: pid, title: title)
+        if let session = sessions.all.first(where: { $0.pid == pid }) { sessions.choose(session.id) }
+        expectEnd(of: pid)
+        refresh()
+    }
+
+    /// The windows of the apps with the helper.
+    private var scenes: [Int32: Scene] = [:]
+
+    /// The app is about to go: its picture stays as it looked last.
+    private func keep(_ pid: Int32, _ file: String) {
+        defer { unlink(file) }
+        scenes[pid] = nil
+        guard let session = sessions.all.first(where: { $0.pid == pid }), let tile = stage[session.id],
+            let source = CGImageSourceCreateWithURL(URL(filePath: file) as CFURL, nil),
+            let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+        else { return }
+        tile.show(.still(image))
+    }
+
+    private func expectEnd(of pid: Int32) {
+        guard ends[pid] == nil else { return }
+        let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
+        source.setEventHandler { [weak self] in
+            MainActor.assumeIsolated {
+                self?.ends.removeValue(forKey: pid)?.cancel()
+                // Its last word may still be on its way.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                    self?.scenes[pid] = nil
+                    self?.sessions.ended(pid)
+                    self?.refresh()
+                }
+            }
+        }
+        ends[pid] = source
+        source.resume()
+    }
+
+    // MARK: What is shown
+
+    func refresh() {
+        let all = sessions.all
+        let shown = isHidden ? [] : all.filter { $0.pid != nil || stage[$0.id]?.hasPicture == true }
+        stage.show(shown.map(\.id), main: shown.contains { $0.id == sessions.main?.id } ? sessions.main?.id : shown.first?.id)
+        for session in shown {
+            guard let tile = stage[session.id] else { continue }
+            let model = tile.model
+            if model.title != session.title { model.title = session.title }
+            if model.phase != session.phase { model.phase = session.phase }
+            let comes = session.phase == .running && session.pid != nil && canCome(session)
+            if model.comes != comes { model.comes = comes }
+            if session.front != model.front, flight == nil { tile.setFront(session.front) }
+            if let pid = session.pid, let scene = scenes[pid] { tile.show(.scene(scene)) }
+            let face: TileModel.Face = allowed || tile.hasPicture || session.helped ? .picture : .permission
+            if model.face != face { model.face = face }
+            if face == .permission { ask() }
+        }
+        let tabs = shown.filter { stage[$0.id].map { $0.hasPicture || $0.model.face == .permission } ?? false }
+            .map { Tab(id: $0.id, title: $0.title, phase: $0.phase) }
+        if stage.bar.model.tabs != tabs { stage.bar.model.tabs = tabs }
+        if stage.bar.model.selected != stage.current?.id { stage.bar.model.selected = stage.current?.id }
+        for tile in stage.tiles where tile.model.tabbed != (tabs.count > 1) { tile.model.tabbed = tabs.count > 1 }
+        for session in all where session.phase == .passed && leaving[session.id] == nil { farewell(session.id) }
+        for (id, task) in leaving where sessions[id]?.phase != .passed {
+            task.cancel()
+            leaving[id] = nil
+        }
+        stage.arrange()
+        stream()
+        status.update()
+    }
+
+    /// Apps without the helper are recorded: as large as it is shown,
+    /// and only the one that is.
+    private func stream() {
+        for session in sessions.all {
+            guard let tile = stage[session.id] else { continue }
+            guard !session.helped, let pid = session.pid, allowed, !session.front,
+                !tile.hasPicture || tile === stage.current && !stage.place.isTucked
+            else {
+                tile.mirror?.stop()
+                if tile.mirror?.pid != session.pid { tile.mirror = nil }
+                continue
+            }
+            if tile.mirror?.pid != pid {
+                // The last picture stays until the new app has one.
+                tile.mirror?.stop()
+                let mirror = Mirror(pid: pid)
+                mirror.show = { [weak self, weak tile] picture in
+                    guard let self, let tile else { return }
+                    let new = !tile.hasPicture || abs(tile.aspect / picture.aspect - 1) > 0.005
+                    tile.show(.picture(picture))
+                    if new { self.refresh() }
+                }
+                mirror.stopped = { [weak self] in self?.stage.close?(session.id) }
+                tile.mirror = mirror
+            }
+            let width = tile.hasPicture ? tile.rect.target.width : Layout.size * 1.3
+            tile.mirror?.start(width: width * 2, rate: 60)
+        }
+    }
+
+    /// A passed test's picture goes after a while, not while looked at.
+    private func farewell(_ id: Int) {
+        guard sessions[id]?.phase == .passed else { return }
+        leaving[id]?.cancel()
+        leaving[id] = Task { [weak self] in
+            try? await Task.sleep(for: Self.farewell)
+            guard !Task.isCancelled, let self, self.stage[id]?.model.hovered != true else { return }
+            self.leaving[id] = nil
+            self.sessions.close(id)
+            self.refresh()
+        }
+    }
+
+    // MARK: Permission
+
+    /// Waits for the permission to see other apps' windows.
+    private func ask() {
+        guard asking == nil else { return }
+        asking = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self else { return }
+                if CGPreflightScreenCaptureAccess() {
+                    self.allowed = true
+                    self.asking = nil
+                    self.refresh()
+                    return
+                }
+            }
+        }
+    }
+
+    private func requestPermission() {
+        // The system asks once; after that only its settings can.
+        if !CGRequestScreenCaptureAccess(), UserDefaults.standard.bool(forKey: "asked") {
+            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
+        }
+        UserDefaults.standard.set(true, forKey: "asked")
+    }
+
+    // MARK: To the front, and back
+
+    private var flight: Flight?
+    /// The app that had the front before.
+    private var before: Int32?
+    /// The app brought forward was in front: leaving it sends it back.
+    private var active: Int32?
+
+    private func canCome(_ session: Session) -> Bool {
+        guard let pid = session.pid else { return false }
+        return session.helped || NSRunningApplication(processIdentifier: pid)?.activationPolicy != .prohibited
+    }
+
+    func pressed(_ id: Int) {
+        if isHidden { isHidden = false }
+        guard let session = sessions[id], let tile = stage[id] else { return }
+        if tile.model.face == .permission { return requestPermission() }
+        guard session.phase == .running else {
+            // Over: a click puts it away.
+            sessions.close(id)
+            return refresh()
+        }
+        if session.front || tile.model.front { back(id) } else { front(id) }
+    }
+
+    func front(_ id: Int) {
+        guard flight == nil, let session = sessions[id], let pid = session.pid, canCome(session),
+            let tile = stage[id], !tile.model.front
+        else { return }
+        if let other = sessions.all.first(where: { $0.front && $0.id != id }) { back(other.id) }
+        let now = Front.now
+        if let now, now != pid, now != getpid() { before = now }
+        let from = tile.rect.rect
+        let order = { [weak self] in
+            guard let self else { return }
+            if session.helped { self.wire.tell(pid, .front) } else { Front.give(pid) }
+            // An app that does not answer goes on as it was.
+            Task {
+                try? await Task.sleep(for: .seconds(1))
+                if self.sessions[id]?.front != true, self.sessions[id]?.pid == pid { self.left(pid) }
+            }
+        }
+        guard !stage.reduceMotion, let content = tile.view.picture.canvas.content,
+            let window = scenes[pid]?.frame ?? tile.mirror?.frame
+        else {
+            tile.setFront(true)
+            stage.arrange()
+            return order()
+        }
+        tile.flying = true
+        flight = Flight(content, from: from, to: window, radius: (Chrome.radius, 12)) { [weak self] in
+            self?.land(pid)
+        }
+        tile.setFront(true)
+        stage.arrange()
+        // The window itself comes up under the picture once that all but covers it.
+        Task {
+            try? await Task.sleep(for: .seconds(Flight.time * 0.8))
+            order()
+        }
+    }
+
+    private var isLanded = false
+
+    /// The picture is over its window; the window may still be on its way.
+    private func land(_ pid: Int32) {
+        isLanded = true
+        if sessions.all.first(where: { $0.pid == pid })?.front != false { finish() }
+    }
+
+    private func finish() {
+        flight?.end()
+        flight = nil
+        isLanded = false
+        refresh()
+    }
+
+    /// The app is in front.
+    private func arrived(_ pid: Int32) {
+        // It shows; the keyboard is given to it from here.
+        if Front.now != pid { Front.give(pid) }
+        if Front.now == pid { active = pid }
+        if flight != nil, isLanded { finish() }
+    }
+
+    /// The app is behind again, or never came.
+    private func left(_ pid: Int32) {
+        active = nil
+        guard let session = sessions.all.first(where: { $0.pid == pid }) else { return }
+        guard returning != session.id else { return }
+        if flight != nil { finish() }
+        stage[session.id]?.setFront(false)
+        stage[session.id]?.flying = false
+        refresh()
+    }
+
+    /// Its picture is on its way back.
+    private var returning: Int?
+
+    func back(_ id: Int) {
+        guard returning == nil, let session = sessions[id], let pid = session.pid, let tile = stage[id] else { return }
+        flight?.end(fade: 0.08)
+        flight = nil
+        returning = id
+        active = nil
+        let done = { [weak self] in
+            guard let self else { return }
+            self.returning = nil
+            self.sessions.hear(.front(pid: pid, false))
+            tile.flying = false
+            self.refresh()
+        }
+        // The picture leaves from over the window, which goes under it.
+        if !stage.reduceMotion, stage[id] === tile, let content = tile.view.picture.canvas.content,
+            let window = scenes[pid]?.frame ?? tile.mirror?.frame
+        {
+            flight = Flight(content, from: window, to: stage.home(tile), radius: (12, Chrome.radius)) { [weak self] in
+                done()
+                self?.flight?.end(fade: 0.06)
+                self?.flight = nil
+            }
+            tile.flying = true
+            tile.setFront(false)
+            stage.arrange()
+        } else {
+            tile.setFront(false)
+            done()
+        }
+        if session.helped {
+            wire.tell(pid, .back(before ?? 0))
+        } else {
+            sessions.hear(.front(pid: pid, false))
+        }
+        if let before, before != pid { Front.give(before) }
+    }
+
+    /// The front changed: an app brought forward goes back once the person
+    /// turns to another.
+    @objc private func activated(_ note: Notification) {
+        guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+        let pid = app.processIdentifier
+        guard pid != getpid() else { return }
+        if let session = sessions.all.first(where: { $0.pid == pid }) {
+            active = pid
+            if !session.helped, !session.front { hear(.front(pid: pid, true)) }
+        } else if let last = active, let session = sessions.all.first(where: { $0.pid == last && $0.front }) {
+            before = nil
+            back(session.id)
+        }
+    }
+
+    /// The resize cursor also shows while another app is in front, as Peek
+    /// never is.
+    private func allowCursors() {
+        typealias Connection = @convention(c) () -> Int32
+        typealias Set = @convention(c) (Int32, Int32, CFString, CFTypeRef) -> Int32
+        let here = UnsafeMutableRawPointer(bitPattern: -2)
+        guard let c = dlsym(here, "CGSMainConnectionID"), let s = dlsym(here, "CGSSetConnectionProperty") else { return }
+        let connection = unsafeBitCast(c, to: Connection.self)()
+        _ = unsafeBitCast(s, to: Set.self)(connection, connection, "SetsCursorInBackground" as CFString, kCFBooleanTrue)
+    }
+}
