@@ -33,7 +33,13 @@ public final class Peek: NSObject, NSApplicationDelegate {
 
     var isHidden = false { didSet { refresh() } }
 
-    init(wire: Wire = Wire(), tools: [DeviceTool] = [Argent()], defaults: UserDefaults = .standard) {
+    /// Each device is shown by the first that has it.
+    static var allTools: [DeviceTool] {
+        let argent = Argent()
+        return [Simulators(argent: argent), argent, Android(), Pages()]
+    }
+
+    init(wire: Wire = Wire(), tools: [DeviceTool] = Peek.allTools, defaults: UserDefaults = .standard) {
         self.wire = wire
         self.tools = tools
         stage = Stage(defaults: defaults)
@@ -111,6 +117,7 @@ public final class Peek: NSObject, NSApplicationDelegate {
             return
         case .front(let pid, let front):
             if front { arrived(pid) } else { left(pid) }
+        case .drives: seeDevices()
         case .end:
             if let device { uses.end(device, at: .now) }
         }
@@ -129,28 +136,46 @@ public final class Peek: NSObject, NSApplicationDelegate {
     /// The device in the person's hands.
     let hands = DeviceWindow()
 
-    /// Every device that could be shown.
-    var allDevices: [Device] { devices.keys.sorted().flatMap { devices[$0]!.all } }
+    /// Every device that could be shown, once.
+    var allDevices: [Device] {
+        var all: [Device] = []
+        for tool in devices.keys.sorted() {
+            for device in devices[tool]!.all {
+                if let at = all.firstIndex(where: { $0.id == device.id }) {
+                    all[at].run = all[at].run ?? device.run
+                } else {
+                    all.append(device)
+                }
+            }
+        }
+        return all
+    }
+
+    private func tool(of id: String) -> Int? { devices.keys.sorted().first { devices[$0]!.all.contains { $0.id == id } } }
 
     private func told(_ tool: Int, _ all: [Device], _ now: [Uses.Use]) {
         devices[tool] = (all, now)
         let last = busy
         busy = Set(devices.values.flatMap(\.uses).filter(\.busy).map(\.id))
         steady = busy.intersection(last)
-        useDevices()
+        seeDevices()
     }
 
-    private func useDevices() {
+    private func seeDevices() {
         let before = sessions.all
-        let ids = Set(uses.shown(devices.values.flatMap(\.uses), at: .now).map(\.id))
-        sessions.use(allDevices.filter { ids.contains($0.id) }, busy: steady)
+        let all = allDevices
+        // One that is only there was used, as far as is known, never.
+        var last: [String: Uses.Use] = [:]
+        for device in all { last[device.id] = .init(id: device.id, last: .distantPast, busy: false) }
+        for use in devices.values.flatMap(\.uses) { last[use.id] = use }
+        sessions.see(all, used: Set(uses.shown(Array(last.values), at: .now).map(\.id)), busy: steady)
         if sessions.all != before { refresh() }
     }
 
     /// A device, chosen from the menu.
     func watch(_ device: Device) {
         uses.keep(device.id)
-        useDevices()
+        seeDevices()
         if let session = sessions.all.first(where: { $0.device == device.id }) { sessions.choose(session.id) }
         refresh()
     }
@@ -162,13 +187,23 @@ public final class Peek: NSObject, NSApplicationDelegate {
         refresh()
     }
 
-    private func feed(for source: Source) -> Feed {
+    /// Which tool each device is shown by.
+    private var shownBy: [String: Int] = [:]
+
+    private func feed(for source: Source) -> Feed? {
         switch source {
         case .app(let pid): return Mirror(pid: pid)
         case .device(let id):
-            let tool = devices.first { $0.value.all.contains { $0.id == id } }.map { tools[$0.key] }
-            return DeviceFeed(id: id, tool: tool ?? tools[0])
+            guard let tool = tool(of: id) else { return nil }
+            shownBy[id] = tool
+            return tools[tool].screen(of: id)
         }
+    }
+
+    /// The tool that shows it has it no more, but another has.
+    private func isStale(_ source: Source) -> Bool {
+        guard case .device(let id) = source, let tool = tool(of: id) else { return false }
+        return shownBy[id] != tool && hands.session.flatMap { sessions[$0]?.device } != id
     }
 
     /// Any app, chosen from the menu or found by the watcher.
@@ -261,10 +296,10 @@ public final class Peek: NSObject, NSApplicationDelegate {
                 if tile.feed?.source != session.source { tile.feed = nil }
                 continue
             }
-            if tile.feed?.source != source {
+            if tile.feed?.source != source || isStale(source) {
                 // The last picture stays until the new app has one.
                 tile.feed?.stop()
-                let feed = feed(for: source)
+                guard let feed = feed(for: source) else { continue }
                 feed.show = { [weak self, weak tile] picture in
                     guard let self, let tile else { return }
                     let new = !tile.hasPicture || abs(tile.aspect / picture.aspect - 1) > 0.005
@@ -387,14 +422,15 @@ public final class Peek: NSObject, NSApplicationDelegate {
     /// A device's screen comes to the person's hands: in a window of Peek's
     /// own, wherever else the device is shown.
     private func take(_ id: Int, _ tile: Tile) {
-        guard let feed = tile.feed as? DeviceFeed, let content = tile.view.picture.canvas.content else { return }
+        guard let feed = tile.feed as? DeviceScreen, let content = tile.view.picture.canvas.content else { return }
         sessions.setFront(id, true)
         let window = stage.handsFrame(tile)
         let land = { [weak self] in
             guard let self else { return }
             // It may have ended on the way.
             if self.sessions[id]?.front == true {
-                self.hands.open(id, feed, tile.view.picture.canvas.content ?? content, at: self.stage.handsFrame(tile))
+                let kind = self.allDevices.first { $0.id == feed.source.device }?.kind ?? .ios
+                self.hands.open(id, kind, feed, tile.view.picture.canvas.content ?? content, at: self.stage.handsFrame(tile))
             }
             self.finish()
         }

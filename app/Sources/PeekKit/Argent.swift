@@ -9,8 +9,8 @@ final class Argent: DeviceTool {
         let port: Int
         let token: String
 
-        func request(_ path: String, scheme: String = "http") -> URLRequest {
-            var request = URLRequest(url: URL(string: "\(scheme)://127.0.0.1:\(port)\(path)")!)
+        func request(_ path: String) -> URLRequest {
+            var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)\(path)")!)
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             request.timeoutInterval = 10
             return request
@@ -21,10 +21,6 @@ final class Argent: DeviceTool {
     private let folder: URL
     private var homes: [String: Server] = [:]
     private var names: [String: String] = [:]
-    private var lastUse: [String: Date] = [:]
-    /// Those whose accessibility service runs: it knows how they are turned.
-    private var turning: Set<String> = []
-    private var links: [String: (link: DeviceLink, at: Date)] = [:]
     private var loop: Task<Void, Never>?
 
     init(folder: URL? = nil) {
@@ -44,26 +40,23 @@ final class Argent: DeviceTool {
 
     /// False when there is nothing to look at.
     private func look() async -> Bool {
-        var found: [String: Server] = [:], uses: [Uses.Use] = [], turning: Set<String> = []
+        var found: [String: Server] = [:], uses: [Uses.Use] = []
         for server in servers() {
             async let usage = Self.get(server.request("/device-usage"))
             async let snapshot = Self.get(server.request("/registry/snapshot"))
-            let services = await snapshot, open = Self.open(services)
-            turning.formUnion(Self.open(services, ["AXService"]))
+            let open = Self.open(await snapshot)
             for use in Self.uses(await usage) where open.contains(use.id.lowercased()) && found[use.id] == nil {
                 found[use.id] = server
                 uses.append(use)
             }
         }
         homes = found
-        self.turning = turning
-        for use in uses { lastUse[use.id] = use.last }
         for (id, server) in found where names[id] == nil {
             // It asks every platform's own tools: once for a device.
-            if Self.isPage(id) { names[id] = "Chromium" } else { await learn(server) }
+            if Self.kind(id) == .page { names[id] = "Chromium" } else { await learn(server) }
             if names[id] == nil { names[id] = id }
         }
-        told?(uses.map { Device(id: $0.id, name: names[$0.id] ?? $0.id) }, uses)
+        told?(uses.map { Device(id: $0.id, name: names[$0.id] ?? $0.id, kind: Self.kind($0.id)) }, uses)
         return !uses.isEmpty
     }
 
@@ -86,41 +79,38 @@ final class Argent: DeviceTool {
         }
     }
 
-    func link(to id: String, afresh: Bool) async -> DeviceLink? {
-        // Asked again soon after the device was used, else now and then: the
-        // answer about its turn takes the device a moment of work.
-        if !afresh, let known = links[id], homes[id] != nil {
-            let ago = Date.now.timeIntervalSince(known.at)
-            if ago < 3 || ago < 10 && lastUse[id] ?? .distantPast < known.at { return known.link }
-        }
-        let asked = Date.now
-        let link = await ask(id)
-        links[id] = link.map { ($0, asked) }
-        return link
+    func screen(of id: String) -> DeviceScreen {
+        if Self.kind(id) == .page, let server = homes[id] { return PageScreen(id: id, port: { Self.port(id) ?? server.port }) }
+        return ArgentScreen(id: id, argent: self)
     }
 
-    private func ask(_ id: String) async -> DeviceLink? {
-        guard let server = homes[id], let path = id.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else { return nil }
-        if Self.isPage(id) {
-            let page = "/chromium-server/\(path)"
-            return DeviceLink(
-                kind: .chromium, screen: server.request(page + "/stream.mjpeg"), touch: server.request(page + "/ws", scheme: "ws"))
-        }
-        guard let m = await Self.get(server.request("/preview/simulator-server/\(path)")) else { return nil }
-        var link = Self.link(m)
-        link?.turn = links[id]?.link.turn ?? .none
-        // A simulator's id; a phone would have to start a service to answer.
-        if UUID(uuidString: id) != nil, turning.contains(id.lowercased()),
-            let turn = Self.turn(await Self.get(server.request("/preview/describe/\(path)")))
-        {
-            link?.turn = turn
-        }
-        return link
+    /// Nil while Argent does not have it open, unless it is to be opened.
+    func link(to id: String, opening: Bool = false) async -> Link? {
+        guard let server = homes[id] ?? (opening ? servers().first : nil),
+            let path = id.addingPercentEncoding(withAllowedCharacters: .alphanumerics),
+            let m = await Self.get(server.request("/preview/simulator-server/\(path)"))
+        else { return nil }
+        return Self.link(m)
+    }
+
+    /// Where a device's screen is streamed, and its touches go.
+    nonisolated struct Link: Equatable, Sendable {
+        let screen: URLRequest
+        let touch: URLRequest
     }
 
     // MARK: What it says
 
-    nonisolated static func isPage(_ id: String) -> Bool { id.hasPrefix("chromium") }
+    nonisolated static func kind(_ id: String) -> Device.Kind {
+        if port(id) != nil { return .page }
+        // Apple's ids are of hexadecimal digits in groups.
+        return id.contains("-") && id.allSatisfy { $0.isHexDigit || $0 == "-" } ? .ios : .android
+    }
+
+    /// A page is called by the port its browser listens at.
+    nonisolated static func port(_ id: String) -> Int? {
+        id.hasPrefix("chromium-cdp-") ? Int(id.dropFirst("chromium-cdp-".count)) : nil
+    }
 
     nonisolated static func uses(_ m: [String: Any]?) -> [Uses.Use] {
         (m?["devices"] as? [[String: Any]] ?? []).compactMap { one in
@@ -132,39 +122,23 @@ final class Argent: DeviceTool {
     }
 
     /// The devices whose screens it has open, by their ids in small letters.
-    nonisolated static func open(
-        _ m: [String: Any]?, _ kinds: Set<String> = ["SimulatorServer", "ChromiumCdp"]
-    ) -> Set<String> {
+    nonisolated static func open(_ m: [String: Any]?) -> Set<String> {
         let services = m?["services"] as? [String: [String: Any]] ?? [:]
         return Set(services.compactMap { name, service in
             guard service["state"] as? String == "RUNNING", let colon = name.firstIndex(of: ":"),
-                kinds.contains(String(name[..<colon]))
+                ["SimulatorServer", "ChromiumCdp"].contains(name[..<colon])
             else { return nil }
             return name[name.index(after: colon)...].lowercased()
         })
     }
 
-    nonisolated static func turn(_ m: [String: Any]?) -> Turn? {
-        switch m?["uiOrientation"] as? String {
-        case "portrait": Turn.none
-        case "landscapeLeft": .right
-        case "portraitUpsideDown": .half
-        case "landscapeRight": .left
-        default: nil
-        }
-    }
-
-    nonisolated static func link(_ m: [String: Any]) -> DeviceLink? {
+    nonisolated static func link(_ m: [String: Any]) -> Link? {
         let here = { (key: String) -> URLRequest? in
             guard let url = (m[key] as? String).flatMap(URL.init), ["127.0.0.1", "localhost"].contains(url.host()) else { return nil }
             return URLRequest(url: url)
         }
-        guard let screen = here("streamUrl"), let touch = here("wsUrl"), let id = m["udid"] as? String else { return nil }
-        // Apple's ids are of hexadecimal digits in groups.
-        let apple = id.contains("-") && id.allSatisfy { $0.isHexDigit || $0 == "-" }
-        return DeviceLink(
-            kind: apple ? .ios : .android, screen: screen, touch: touch,
-            panel: m["foldable"] as? Bool == true ? m["activeScreen"] as? Int : nil)
+        guard let screen = here("streamUrl"), let touch = here("wsUrl") else { return nil }
+        return Link(screen: screen, touch: touch)
     }
 
     private nonisolated static let session: URLSession = {

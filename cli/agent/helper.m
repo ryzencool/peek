@@ -215,17 +215,48 @@ static void announce(void) {
            @"front": @(gFront), @"scene": now});
 }
 
+static CGImageRef picture_of(NSWindow *window) CF_RETURNS_RETAINED {
+    CGImageRef (*image)(CGRect, uint32_t, uint32_t, uint32_t) = dlsym(RTLD_DEFAULT, "CGWindowListCreateImage");
+    NSRect r = window.frame;
+    CGRect on_screen = CGRectMake(r.origin.x, NSMaxY(NSScreen.screens.firstObject.frame) - NSMaxY(r), r.size.width, r.size.height);
+    return image ? image(on_screen, kCGWindowListOptionIncludingWindow, (uint32_t)window.windowNumber,
+                         kCGWindowImageBoundsIgnoreFraming | kCGWindowImageBestResolution) : NULL;
+}
+
+// What Electron shows is another process's, which the usual way leaves out,
+// and it empties its window before it says that it closes: there the last
+// picture is one taken another way, a moment ago. The system gives it only
+// to those that may record the screen; never ask for that here.
+static CGImageRef gKept;
+static void keep_pictures(void) {
+    int (*connection)(void) = dlsym(RTLD_DEFAULT, "CGSMainConnectionID");
+    CFArrayRef (*capture)(int, uint32_t *, int, uint32_t) = dlsym(RTLD_DEFAULT, "CGSHWCaptureWindowList");
+    if (!NSClassFromString(@"AtomApplication") || !connection || !capture || !CGPreflightScreenCaptureAccess()) return;
+    static dispatch_source_t timer;
+    timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+    dispatch_source_set_timer(timer, DISPATCH_TIME_NOW, NSEC_PER_SEC / 2, NSEC_PER_SEC / 10);
+    dispatch_source_set_event_handler(timer, ^{
+        if (!gAnnounced || !gMain) return;
+        uint32_t window = (uint32_t)gMain.windowNumber;
+        CFArrayRef now = capture(connection(), &window, 1, 1 << 11 | 1 << 8);
+        if (!now) return;
+        if (CFArrayGetCount(now)) {
+            if (gKept) CGImageRelease(gKept);
+            gKept = CGImageRetain((CGImageRef)CFArrayGetValueAtIndex(now, 0));
+        }
+        CFRelease(now);
+    });
+    dispatch_resume(timer);
+}
+
 // The layers go with the app: what its window showed last is left to Peek
 // as a picture, taken before the window empties (it may be off the screen
 // by then; the window server has it still).
 static void leave(NSWindow *window) {
     if (!gAnnounced || !window || window != gMain) return;
     gMain = nil;
-    CGImageRef (*image)(CGRect, uint32_t, uint32_t, uint32_t) = dlsym(RTLD_DEFAULT, "CGWindowListCreateImage");
-    NSRect r = window.frame;
-    CGRect on_screen = CGRectMake(r.origin.x, NSMaxY(NSScreen.screens.firstObject.frame) - NSMaxY(r), r.size.width, r.size.height);
-    CGImageRef last = image ? image(on_screen, kCGWindowListOptionIncludingWindow, (uint32_t)window.windowNumber,
-                                    kCGWindowImageBoundsIgnoreFraming | kCGWindowImageBestResolution) : NULL;
+    CGImageRef last = gKept ?: picture_of(window);
+    gKept = NULL;
     if (!last) return;
     char path[PATH_MAX], name[32];
     snprintf(name, sizeof name, "apps/%d.tiff", getpid());
@@ -251,6 +282,7 @@ static void watch(void) {
         ^(CFRunLoopObserverRef observer, CFRunLoopActivity activity) { announce(); });
     CFRunLoopAddObserver(CFRunLoopGetMain(), turn, kCFRunLoopCommonModes);
     announce();
+    keep_pictures();
 }
 
 __attribute__((constructor)) static void start(void) {

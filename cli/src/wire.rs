@@ -26,6 +26,11 @@ pub fn run(run: u32, title: &str, folder: &Path, device: Option<&str>) -> Value 
     json!({ "kind": "run", "run": run, "title": title, "folder": folder.to_string_lossy(), "device": device })
 }
 
+/// The run turned out to drive that device.
+pub fn drives(run: u32, device: &str) -> Value {
+    json!({ "kind": "drives", "run": run, "device": device })
+}
+
 /// It ended, with 128 and the signal when stopped by one; `why` it failed,
 /// as far as what it wrote says.
 pub fn end(run: u32, code: i32, why: Option<&str>) -> Value {

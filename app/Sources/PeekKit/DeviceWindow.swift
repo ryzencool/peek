@@ -24,9 +24,11 @@ final class DeviceWindow {
     /// Its window, which the pictures' of the tests need.
     var window: NSPanel { panel }
 
-    func open(_ id: Int, _ feed: DeviceFeed, _ content: Canvas.Content, at frame: CGRect) {
+    func open(_ id: Int, _ kind: Device.Kind, _ screen: DeviceScreen, _ content: Canvas.Content, at frame: CGRect) {
         session = id
-        view.feed = feed
+        view.kind = kind
+        view.screen = screen
+        screen.take()
         view.picture.canvas.show(content)
         lay(frame)
         panel.alphaValue = 1
@@ -54,7 +56,7 @@ final class DeviceWindow {
         guard session != nil else { return }
         session = nil
         view.letGo()
-        view.feed = nil
+        view.screen = nil
         shadow.remove()
         panel.orderOut(nil)
     }
@@ -72,7 +74,8 @@ final class DeviceWindow {
 /// The mouse is a finger on it, the keyboard the device's.
 final class DeviceView: NSView {
     let picture = PictureView(frame: .zero)
-    var feed: DeviceFeed?
+    var screen: DeviceScreen?
+    var kind = Device.Kind.ios
 
     init() {
         super.init(frame: .zero)
@@ -99,21 +102,21 @@ final class DeviceView: NSView {
 
     private func down(_ point: CGPoint) {
         letGoFinger()
-        let fromEdge = feed?.link?.kind == .ios && point.y > 0.985
+        let fromEdge = kind == .ios && point.y > 0.985
         finger = (point, fromEdge)
-        feed?.touch(.down, point, fromEdge: fromEdge)
+        screen?.touch(.down, point, fromEdge: fromEdge)
     }
 
     private func move(_ point: CGPoint) {
         guard let last = finger, last.at != point else { return }
         finger?.at = point
-        feed?.touch(.move, point, fromEdge: last.fromEdge)
+        screen?.touch(.move, point, fromEdge: last.fromEdge)
     }
 
     private func letGoFinger() {
         guard let last = finger else { return }
         finger = nil
-        feed?.touch(.up, last.at, fromEdge: last.fromEdge)
+        screen?.touch(.up, last.at, fromEdge: last.fromEdge)
     }
 
     override func mouseDown(with event: NSEvent) { down(place(event)) }
@@ -125,14 +128,14 @@ final class DeviceView: NSView {
 
     /// Back, where a device has such a button.
     override func rightMouseDown(with event: NSEvent) {
-        if feed?.link?.kind == .android { feed?.press("back") }
+        if kind == .android { screen?.back() }
     }
 
     /// Two fingers on the trackpad are one that drags on the device; how it
     /// glides on is up to the device.
     override func scrollWheel(with event: NSEvent) {
-        if feed?.link?.kind == .chromium {
-            feed?.wheel(place(event), -event.scrollingDeltaX, -event.scrollingDeltaY)
+        if kind == .page {
+            screen?.wheel(place(event), -event.scrollingDeltaX, -event.scrollingDeltaY)
             return
         }
         switch event.phase {
@@ -169,11 +172,11 @@ final class DeviceView: NSView {
     private func press(_ code: UInt16, _ characters: String) {
         let key = Key(code: code, characters: characters)
         held[code] = key
-        feed?.key(key, down: true)
+        screen?.key(key, down: true)
     }
 
     private func release(_ code: UInt16) {
-        if let key = held.removeValue(forKey: code) { feed?.key(key, down: false) }
+        if let key = held.removeValue(forKey: code) { screen?.key(key, down: false) }
     }
 
     /// Nothing stays pressed on a device nobody holds.

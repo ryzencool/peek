@@ -5,6 +5,8 @@ import Foundation
 nonisolated enum Message: Equatable, Sendable {
     /// `device` is the one it names, or empty for one it does not.
     case run(Int32, title: String, folder: String, device: String? = nil)
+    /// It turned out to drive that device.
+    case drives(Int32, device: String)
     case end(Int32, code: Int32, why: String?)
     case app(run: Int32, pid: Int32, title: String, front: Bool, Scene)
     /// Its windows changed.
@@ -21,6 +23,9 @@ nonisolated enum Message: Equatable, Sendable {
         case "run":
             guard let run = number("run") else { return nil }
             self = .run(run, title: title, folder: m["folder"] as? String ?? "", device: m["device"] as? String)
+        case "drives":
+            guard let run = number("run"), let device = m["device"] as? String else { return nil }
+            self = .drives(run, device: device)
         case "end":
             guard let run = number("run"), let code = number("code") else { return nil }
             self = .end(run, code: code, why: m["why"] as? String)

@@ -4,7 +4,9 @@ import ScreenCaptureKit
 /// A frame of an app's window, in the graphics memory it was drawn to:
 /// shown without a copy.
 nonisolated struct Picture: @unchecked Sendable {
-    let buffer: CVPixelBuffer
+    /// Keeps the memory; a simulator's screen is kept by itself.
+    let buffer: CVPixelBuffer?
+    let surface: IOSurface?
     /// The part of it that is the window (the rest is empty while the
     /// window's shape changes), from 0 to 1, y down.
     let crop: CGRect
@@ -17,12 +19,22 @@ nonisolated struct Picture: @unchecked Sendable {
     /// All of the buffer.
     init(whole buffer: CVPixelBuffer) {
         self.buffer = buffer
+        surface = Self.surface(buffer)
         crop = CGRect(x: 0, y: 0, width: 1, height: 1)
         shape = Double(CVPixelBufferGetWidth(buffer)) / Double(CVPixelBufferGetHeight(buffer))
     }
 
-    var surface: IOSurface? {
+    private static func surface(_ buffer: CVPixelBuffer) -> IOSurface? {
         CVPixelBufferGetIOSurface(buffer).map { unsafeBitCast($0.takeUnretainedValue(), to: IOSurface.self) }
+    }
+
+    /// Memory that is drawn to again and again.
+    init(live surface: IOSurface, turn: Turn) {
+        buffer = nil
+        self.surface = surface
+        self.turn = turn
+        crop = CGRect(x: 0, y: 0, width: 1, height: 1)
+        shape = Double(surface.width) / Double(max(surface.height, 1))
     }
 
     init?(_ sample: CMSampleBuffer) {
@@ -32,6 +44,7 @@ nonisolated struct Picture: @unchecked Sendable {
             let status = info[.status] as? Int, status == SCFrameStatus.complete.rawValue
         else { return nil }
         self.buffer = buffer
+        surface = Self.surface(buffer)
         let width = Double(CVPixelBufferGetWidth(buffer)), height = Double(CVPixelBufferGetHeight(buffer))
         let scale = info[.scaleFactor] as? Double ?? 1
         var content = CGRect(x: 0, y: 0, width: width, height: height)

@@ -146,6 +146,7 @@ nonisolated let scene = Scene(try? JSONSerialization.jsonObject(with: Data(windo
         var s = Sessions()
         run(&s, 10, pid: 100)
         s.hear(.app(run: 10, pid: 101, title: "", front: false, scene))
+        s.ended(100)
         #expect(s.all.count == 1 && s.all[0].pid == 101 && s.all[0].helped)
         s.hear(.end(10, code: 1, why: "expected 3"))
         s.ended(101)
@@ -264,6 +265,13 @@ nonisolated let scene = Scene(try? JSONSerialization.jsonObject(with: Data(windo
 
 private let phone = Device(id: "A1", name: "Phone"), tablet = Device(id: "B2", name: "Tablet")
 
+extension Sessions {
+    /// All that there are are used.
+    fileprivate mutating func use(_ devices: [Device], busy: Set<String>) {
+        see(devices, used: Set(devices.map(\.id)), busy: busy)
+    }
+}
+
 @Suite struct DeviceTests {
     @Test func aDeviceInUseHasASessionUntilItIsLeft() {
         var s = Sessions()
@@ -306,6 +314,80 @@ private let phone = Device(id: "A1", name: "Phone"), tablet = Device(id: "B2", n
         #expect(s.all.first { $0.run == 10 }?.source == nil)
     }
 
+    @Test func aRunHasWhatItStarted() {
+        var s = Sessions()
+        s.hear(.run(9, title: "app · shop", folder: "/app"))
+        let page = { (id: String) in Device(id: id, name: "Chromium", kind: .page, run: 9) }
+        s.see([phone, page("p1"), page("p2")], used: [], busy: [])
+        #expect(s.all.count == 1 && s.all[0].device == "p1" && s.all[0].others.map(\.source) == [.device("p2")])
+        // The next takes its place when it goes; the last leaves the run.
+        s.see([page("p2")], used: [], busy: [])
+        #expect(s.all[0].device == "p2" && s.all[0].others.isEmpty)
+        s.see([], used: [], busy: [])
+        #expect(s.all[0].source == nil && s.all[0].phase == .running)
+    }
+
+    @Test func aRunSaysLaterWhichItDrives() {
+        var s = Sessions()
+        s.hear(.run(9, title: "app · shop", folder: "/app"))
+        s.see([phone, tablet], used: [], busy: [])
+        #expect(s.all[0].source == nil)
+        s.hear(.drives(9, device: "B2"))
+        s.see([phone, tablet], used: [], busy: [])
+        #expect(s.all.count == 1 && s.all[0].device == "B2")
+        var emulator = phone
+        emulator.kind = .android
+        s.hear(.run(10, title: "app · pay", folder: "/app", device: "android"))
+        s.see([emulator, tablet], used: [], busy: [])
+        #expect(s.all.last?.device == "A1", "the only one of its kind")
+    }
+
+    @Test func aRunHasOneAppAfterAnother() {
+        var s = Sessions()
+        s.hear(.run(9, title: "app · all", folder: "/app"))
+        for pid: Int32 in [21, 22, 23] { s.hear(.app(run: 9, pid: pid, title: "App", front: false, scene)) }
+        #expect(s.all.count == 1 && s.all[0].pid == 21 && s.all[0].others.count == 2)
+        s.ended(22)
+        s.ended(21)
+        #expect(s.all[0].pid == 23 && s.all[0].helped && s.all[0].others.isEmpty)
+        s.hear(.end(9, code: 0, why: nil))
+        #expect(s.all[0].phase == .passed)
+    }
+
+    @Test func aFilmIsTakenApartWhereverItIsCut() {
+        let units = [Data([0x67, 1, 2]), Data([0x68, 0, 0, 3]), Data([0x65, 9, 0, 7]), Data([0x41, 5])]
+        let film = units.reduce(Data()) { $0 + [0, 0, 0, 1] + $1 }
+        for size in 1...film.count {
+            var all = Units(), found: [Data] = []
+            for from in stride(from: 0, to: film.count, by: size) { found += all.add(film[from..<min(from + size, film.count)]) }
+            #expect(found + all.rest() == units, "in pieces of \(size)")
+            #expect(all.rest().isEmpty && all.add(Data([0, 0, 0, 1])).isEmpty, "each once")
+        }
+        // Cut short by a pause, it comes whole after all.
+        var all = Units()
+        #expect(all.add(Data([0, 0, 1, 0x65, 9])).isEmpty && all.rest() == [Data([0x65, 9])])
+        #expect(all.add(Data([8, 0, 0, 1])) == [Data([0x65, 9, 8])])
+    }
+
+    @Test func androidSaysWhatItHas() {
+        #expect(Android.serials("emulator-5554\tdevice\nR5CT\toffline\nR6\tdevice\n") == ["emulator-5554", "R6"])
+        #expect(AndroidScreen.size("cur=1080x2400\n") == CGSize(width: 1080, height: 2400) && AndroidScreen.size("") == nil)
+        #expect(AndroidScreen.film(CGSize(width: 1080, height: 2400)) == CGSize(width: 720, height: 1600))
+        #expect(Android.serial(["/sdk/emulator/qemu-system-aarch64", "-avd", "A", "-port", "5560"]) == "emulator-5560")
+        #expect(Android.serial(["node", "-port", "5560"]) == nil)
+    }
+
+    @Test func aBrowserIsKnownByHowItWasStarted() {
+        #expect(Pages.port(["chrome", "--headless", "--remote-debugging-port=9222"]) == .number(9222))
+        #expect(Pages.port(["chrome", "--headless=new", "--remote-debugging-port=0", "--user-data-dir=/t/a b"]) == .file("/t/a b/DevToolsActivePort"))
+        #expect(Pages.port(["chrome", "--remote-debugging-port=9222"]) == nil, "it has a window")
+        #expect(Pages.port(["chrome", "--headless", "--type=renderer", "--remote-debugging-port=9222"]) == nil)
+        let page = { (url: String, socket: String) in ["type": "page", "url": url, "webSocketDebuggerUrl": socket] }
+        let list = { try! JSONSerialization.data(withJSONObject: $0) }
+        #expect(PageScreen.page(list([page("about:blank", "ws://127.0.0.1:1/a"), page("http://x/", "ws://127.0.0.1:1/b")]))?.path() == "/b")
+        #expect(PageScreen.page(list([page("http://x/", "ws://elsewhere.com/a")])) == nil, "only this Mac")
+    }
+
     @Test func aDeviceIsShownWhileItIsUsed() {
         var uses = Uses()
         let start = Date(timeIntervalSince1970: 1000)
@@ -342,8 +424,7 @@ private let phone = Device(id: "A1", name: "Phone"), tablet = Device(id: "B2", n
             "udid": "FEF31C32-6777-426A-AD98-F0F31F263155", "streamUrl": "http://127.0.0.1:5/stream.mjpeg?screen=3",
             "wsUrl": "ws://127.0.0.1:5/ws", "foldable": true, "activeScreen": 3,
         ]
-        #expect(Argent.link(m)?.kind == .ios && Argent.link(m)?.panel == 3)
-        #expect(Argent.link(m.merging(["udid": "emulator-5554"]) { $1 })?.kind == .android)
+        #expect(Argent.link(m) != nil)
         #expect(Argent.link(m.merging(["wsUrl": "ws://elsewhere.com/ws"]) { $1 }) == nil, "only this Mac")
     }
 
@@ -353,7 +434,7 @@ private let phone = Device(id: "A1", name: "Phone"), tablet = Device(id: "B2", n
         #expect(Turn.none.onScreen(corner) == corner)
         #expect(Turn.right.onScreen(corner) == CGPoint(x: 0, y: 1) && Turn.right.lowerEdge == "right")
         #expect(Turn.left.onScreen(corner) == CGPoint(x: 1, y: 0) && Turn.left.lowerEdge == "left")
-        #expect(Argent.turn(["uiOrientation": "landscapeLeft"]) == .right && Argent.turn([:]) == nil)
+        #expect(Turn(interface: 1) == .none && Turn(interface: 2) == .half && Turn(interface: 3) == .right && Turn(interface: 4) == .left)
     }
 
     @Test func keysAreNamedAsDevicesDo() {

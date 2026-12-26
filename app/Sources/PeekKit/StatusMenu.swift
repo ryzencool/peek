@@ -42,7 +42,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         let list = NSMenu()
         for device in peek.allDevices {
             let item = add(list, device.name) { [peek] in peek.watch(device) }
-            item.image = NSImage(systemSymbolName: "iphone", accessibilityDescription: nil)
+            item.image = NSImage(systemSymbolName: device.kind == .page ? "globe" : "iphone", accessibilityDescription: nil)
         }
         if !peek.allDevices.isEmpty { list.addItem(.separator()) }
         let running = NSWorkspace.shared.runningApplications

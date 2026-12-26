@@ -38,7 +38,6 @@ class Argent(BaseHTTPRequestHandler):
             "/preview/simulators": {"simulators": [{"udid": ID, "name": "Toy Phone"}]},
             f"/preview/simulator-server/{path_id}": {
                 "udid": ID, "streamUrl": f"http://{here}/stream.mjpeg", "wsUrl": f"ws://{here}/ws"},
-            f"/preview/describe/{path_id}": {"uiOrientation": device.get("turned", "portrait")},
         }.get(path, {}))
 
     def stream(self):

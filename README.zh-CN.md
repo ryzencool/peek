@@ -10,7 +10,7 @@
 
 <img src="docs/peek.png" width="720" alt="Peek 的悬浮窗：一个正在跑的测试，一个失败的测试">
 
-为用 [NSH](https://github.com/longbridge/nsh) 写、用 `nsh test` 测的 App，以及 [Argent](https://github.com/software-mansion/argent) 操作的模拟器和 Chromium 页面而做；其他 App 也可以从菜单栏里选来看。
+能看的有：[NSH](https://github.com/longbridge/nsh) 用 `nsh test` 测的 Mac App、Electron App、iOS 模拟器、Android 模拟器和手机、[Playwright](https://playwright.dev) 和 Puppeteer 开的无窗口浏览器，以及 [Argent](https://github.com/software-mansion/argent) 操作的一切；其他 App 也可以从菜单栏里选来看。
 
 ## 用法
 
@@ -20,15 +20,19 @@
 peek nsh test form.test.tsx --target macos --headless
 ```
 
-输出、输入、信号和退出码都和原来一样；Peek 没开时会自己打开。经过脚本的也行：`peek pnpm test`。
+输出、输入、信号和退出码都和原来一样；Peek 没开时会自己打开。经过脚本的也行：`peek pnpm test`。一次测试开了好几个 App 或页面，就一个接一个地显示。
 
-设备不用加命令：Argent 在用哪台，哪台就自己出现，三分钟没人用自己消失。想知道设备上的测试过没过、为什么没过：
+在设备上跑的测试，得知道是哪台：`xcrun simctl` 在哪台模拟器上启动 App，Peek 看得到；别的看 `--device`、`--udid`、`-destination`、`ANDROID_SERIAL`，或者唯一的那台 Android：
 
 ```sh
+peek nsh test form.test.tsx --target ios
+peek maestro --device emulator-5554 test buy.yaml
 peek argent e2e run checkout
 ```
 
-点一下设备，它就放大到手里，不用开 Device Hub：鼠标是手指，两指滑动是滚动，键盘直接打字。iOS 从底边往上划回主屏，Android 点右键是返回。点别处就放回去。
+Argent 在用的设备不用加命令，自己出现，三分钟没人用自己消失。其他开着的设备都在菜单里。
+
+点一下设备，它就放大到手里，不用开 Device Hub：鼠标是手指，两指滑动是滚动，键盘直接打字。iOS 从底边往上划回主屏，Android 点右键是返回。点别处就放回去。iOS 模拟器看画面不需要 Argent，触摸需要；网页直接收鼠标和键盘。
 
 | 做什么 | 怎么做 |
 |---|---|
@@ -55,8 +59,9 @@ scripts/install.sh    # 编译，装到“应用程序”，并把 peek 命令�
 
 - `cli/`（Rust）：`peek` 命令。原样运行后面的命令，并给它启动的 App 装上联络员。
 - `cli/agent/`：联络员，跑在被测 App 里面。`nsh test` 的 App 不能从外面切到前台（没有激活资格，窗口还在桌面之下），只能从里面切。它还把窗口的图层编号告诉 Peek，Peek 直接显示这些图层：不录屏、不复制、不占 CPU，窗口在哪里都是活的。
-- `app/`（Swift）：Peek 本身。`Sessions` 是哪些测试在跑，`Layout` 和 `Spring` 是画面放在哪、怎么过去，`Stage` 是鼠标，`Tabs` 是标签，`Flight` 是画面飞到真窗口的那一段，`Mirror` 是没有联络员的 App 的录屏，`DeviceFeed` 是设备的画面和触摸。
-- 操作设备的工具各是一个适配器，即 `Devices.swift` 里的 `DeviceTool`：它开着哪些设备、各是什么时候用的、画面和触摸从哪走。第一个是 `Argent.swift`，只问本机上 Argent 自己的服务，从不替它启动设备或服务。
+- `app/`（Swift）：Peek 本身。`Sessions` 是哪些测试在跑，`Layout` 和 `Spring` 是画面放在哪、怎么过去，`Stage` 是鼠标，`Tabs` 是标签，`Flight` 是画面飞到真窗口的那一段，`Mirror` 是没有联络员的 App 的录屏。
+- 操作设备的工具各是一个适配器，即 `Devices.swift` 里的 `DeviceTool`：有哪些设备、各是什么时候用的、画面和触摸从哪走。`Simulators.swift` 直接显示模拟器画图的那块内存，不复制；`Android.swift` 向 `adb` 服务要屏幕的视频；`Pages.swift` 通过开发者工具找到测试启动的无窗口 Chromium；`Argent.swift` 问 Argent 自己的服务。看的时候从不启动设备或服务。
+- Playwright 启动的无窗口 Chromium 本来只有它自己看得见；经过 `peek` 时会多开一个调试端口，只对本机开放。
 - 三者用 `~/.peek` 里的 Unix 套接字说话，每条消息一行 JSON，谁也不等谁：Peek 不在，测试照跑。
 
 直接显示别的 App 的图层、把前台交给它，用的是 macOS 没有公开的接口，系统大版本更新后可能失效。联络员只装进你用 `peek` 启动的 App，受系统保护的 App 装不进去。
@@ -68,7 +73,7 @@ swift test && cargo test    # 逻辑
 scripts/e2e.sh              # 真测试、真画面、真鼠标事件，全在看不见的窗口里
 ```
 
-`scripts/e2e.sh` 不会占用前台、键盘或鼠标，也不许任何窗口露出来（露一下就算失败），截图在 `build/e2e/`。`scripts/e2e.sh argent` 看一眼 Argent 此刻开着的真设备，只看不碰。`scripts/look.sh` 会在屏幕角落露面几秒，`scripts/front.sh` 会真的把前台切走再切回来三次（约 10 秒），跑之前先问一声。
+`scripts/e2e.sh` 不会占用前台、键盘或鼠标，也不许任何窗口露出来（露一下就算失败），截图在 `build/e2e/`。`scripts/e2e.sh devices` 看一眼本机此刻开着的真设备，只看不碰。`scripts/look.sh` 会在屏幕角落露面几秒，`scripts/front.sh` 会真的把前台切走再切回来三次（约 10 秒），跑之前先问一声。
 
 ## 许可
 

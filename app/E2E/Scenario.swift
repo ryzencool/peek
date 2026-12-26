@@ -5,7 +5,7 @@ import Carbon.HIToolbox
 
 /// Each runs by itself, with sockets of its own: scripts/e2e.sh runs them
 /// side by side.
-let scenarios: [(String, () async -> Void)] = [("one", one), ("many", many), ("failure", failure), ("recorded", withoutHelper), ("device", device), ("argent", argent), ("look", look), ("motion", motion), ("tabs", tabs), ("front", front)]
+let scenarios: [(String, () async -> Void)] = [("one", one), ("many", many), ("failure", failure), ("recorded", withoutHelper), ("device", device), ("pages", pages), ("several", several), ("devices", devices), ("look", look), ("motion", motion), ("tabs", tabs), ("front", front)]
 
 func scenario() async {
     // The person may turn to another app meanwhile; never to one of these.
@@ -31,7 +31,7 @@ func scenario() async {
     peek.stage.mouse = { peek.stage.tiles.first { $0.model.hovered }?.rect.rect.middle ?? .zero }
     if traces { peek.heard = { say("    \($0)") } }
     check("Peek listens", peek.start())
-    for (name, run) in scenarios where only == name || only == nil && !["argent", "look", "motion", "tabs", "front"].contains(name) { await run() }
+    for (name, run) in scenarios where only == name || only == nil && !["devices", "look", "motion", "tabs", "front"].contains(name) { await run() }
     if only != "front" { check("nobody's front was taken", taken.isEmpty, "\(taken)") }
     if eyes != nil { check("no window was seen", seen.isEmpty, "\(seen)") }
 }
@@ -248,10 +248,10 @@ func device() async {
     let stage = peek.stage
     let folder = URL(filePath: ProcessInfo.processInfo.environment["ARGENT_HOME_DIR"] ?? "")
     guard folder.path.hasPrefix("/tmp/") else { return check("a folder for the toy Argent", false) }
-    let state = { (busy: Bool, last: Double, turned: String) in
-        try? Data("{\"busy\": \(busy), \"last\": \(last), \"turned\": \"\(turned)\"}".utf8).write(to: folder.appending(path: "state.json"), options: .atomic)
+    let state = { (busy: Bool, last: Double) in
+        try? Data("{\"busy\": \(busy), \"last\": \(last)}".utf8).write(to: folder.appending(path: "state.json"), options: .atomic)
     }
-    state(false, 1000, "portrait")
+    state(false, 1000)
     for (i, color) in [NSColor.systemIndigo, .systemTeal].enumerated() { screenshot(color, "\(i + 1)", folder.appending(path: "\(i).jpg")) }
     let argent = Process()
     argent.executableURL = URL(filePath: "/usr/bin/python3")
@@ -261,7 +261,7 @@ func device() async {
     guard await until("Peek finds the devices", 12, { peek.allDevices.map(\.name) == ["Toy Phone"] }) else { return }
     check("one nobody uses is let be", peek.sessions.all.isEmpty)
 
-    state(false, 1, "portrait")
+    state(false, 1)
     guard await until("one an agent uses shows", 8, { stage.tiles.first?.isShown == true }) else { return }
     let tile = stage.tiles[0]
     await until("it rests", 2) { stage.isStill }
@@ -307,22 +307,8 @@ func device() async {
     await click(tile)
     await until("a click sends it back", 2) { stage.isStill && !tile.flying && !tile.model.front && !window.isVisible }
 
-    // Turned on its side, it is read upright, and touched where it shows.
-    state(false, 0, "landscapeLeft")
-    await until("turned, its picture is wide", 6) { stage.isStill && abs(tile.aspect - 2622.0 / 1206) < 0.01 }
-    await picture("device-4-turned", tile.panel)
-    await click(tile)
-    await until("and large", 3) { peek.hands.session == tile.id && stage.isStill }
-    let wide = peek.hands.frame, before = told().count
-    await click(window, CGPoint(x: wide.minX + wide.width * 0.1, y: wide.maxY - wide.height * 0.2))
-    await until("touched", 2) { told().count > before + 1 }
-    let touch = told()[before]
-    check("where it shows", abs((touch["x"] as? Double ?? 0) - 0.2) < 0.01 && abs((touch["y"] as? Double ?? 0) - 0.9) < 0.01, "\(touch)")
-    await click(tile)
-    await until("and back", 3) { stage.isStill && !tile.flying && !tile.model.front }
-
     // A test on the same device.
-    state(true, 0, "portrait")
+    state(true, 0)
     let run = Process()
     run.executableURL = URL(filePath: command)
     run.arguments = ["./argent", "e2e", "run", "e2e/buy.yaml"]
@@ -332,29 +318,90 @@ func device() async {
     await until("a test on it takes its picture", 4) { tile.model.title.hasSuffix("· buy") }
     check("one picture", stage.tiles.count == 1)
     await until("it fails, and says why", 8) { tile.model.phase == .failed("no element says \"Buy\"") }
-    state(false, 0, "portrait")
+    state(false, 0)
     let last = shown(tile)
     await wait(0.7)
     check("as the test left it", shown(tile) === last)
     await picture("device-3-failed", tile.panel)
-    state(false, 1000, "portrait")
+    state(false, 1000)
     await click(tile)
     await until("a click puts it away", 3) { stage.tiles.isEmpty }
     run.waitUntilExit()
 }
 
-/// The devices the real Argent has open on this Mac right now, only looked at.
-func argent() async {
+/// A browser without a window, as Playwright starts one.
+func pages() async {
     let stage = peek.stage
-    guard await until("Argent has devices open", 15, { !peek.allDevices.isEmpty }) else { return }
-    for device in peek.allDevices {
+    let caches = URL.homeDirectory.appending(path: "Library/Caches/ms-playwright")
+    let browser = (try? FileManager.default.contentsOfDirectory(at: caches, includingPropertiesForKeys: nil))?
+        .filter { $0.lastPathComponent.hasPrefix("chromium_headless_shell") }.max { $0.path < $1.path }?
+        .appending(path: "chrome-headless-shell-mac-arm64/chrome-headless-shell").path
+    guard let browser, FileManager.default.isExecutableFile(atPath: browser) else { return say("- no browser of Playwright's here") }
+    let folder = FileManager.default.temporaryDirectory.appending(path: "pages-\(getpid())")
+    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    // By way of a shell, as `pnpm test` is.
+    let run = start(["/bin/sh", "-c", "node pages.mjs '\(browser)' '\(folder.path)'"])
+    guard await until("its page shows", 15, { stage.tiles.first?.isShown == true }) else { return }
+    let tile = stage.tiles[0]
+    await until("it rests", 2) { stage.isStill }
+    check("in its shape", tile.aspect > 1.2, "\(tile.aspect)")
+    let shown = { () -> IOSurface? in if case .picture(let p) = tile.view.picture.canvas.content { p.surface } else { nil } }
+    let first = shown()
+    await until("live", 3) { shown() != nil && shown() !== first }
+    await picture("page-1", tile.panel)
+    await click(tile)
+    await until("a click brings it large", 2) { peek.hands.session == tile.id && tile.model.front && stage.isStill }
+    await picture("page-2-hands", peek.hands.window)
+    let told = { () -> [[String: Any]] in
+        ((try? String(contentsOf: folder.appending(path: "told.jsonl"), encoding: .utf8)) ?? "").split(separator: "\n")
+            .compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+    }
+    let hands = peek.hands.frame, window = peek.hands.window
+    await click(window, CGPoint(x: hands.minX + hands.width * 0.25, y: hands.maxY - hands.height * 0.75))
+    await until("the mouse is the page's", 3) { told().contains { $0["kind"] as? String == "click" } }
+    let at = told().first ?? [:]
+    check("where it points", abs((at["x"] as? Double ?? 0) - 0.25) < 0.01 && abs((at["y"] as? Double ?? 0) - 0.75) < 0.01, "\(at)")
+    for kind in [NSEvent.EventType.keyDown, .keyUp] {
+        window.sendEvent(NSEvent.keyEvent(
+            with: kind, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, characters: "p", charactersIgnoringModifiers: "p",
+            isARepeat: false, keyCode: 35)!)
+    }
+    await until("and the keyboard", 3) { told().contains { $0["key"] as? String == "p" } }
+    await click(tile)
+    await until("a click sends it back", 2) { stage.isStill && !tile.flying && !tile.model.front && !window.isVisible }
+    await until("it passes, and goes", 25) { stage.tiles.isEmpty && !run.isRunning }
+}
+
+/// Two apps of one run, the second while the first is still there.
+func several() async {
+    let stage = peek.stage
+    let test = "nsh test counts.test.tsx --target macos --headless"
+    let run = start(["/bin/sh", "-c", "\(test) & sleep 5; \(test); wait"])
+    let session = { peek.sessions.all.first { $0.run == run.processIdentifier } }
+    guard await until("two apps of one run", 20, { session()?.others.count == 1 }) else { return }
+    check("one picture", stage.tiles.count == 1)
+    let one = session()?.pid
+    await until("the second takes the place of the first", 25) { session().map { $0.pid != one && $0.pid != nil } ?? false }
+    await until("live", 3) { if case .scene? = stage.tiles.first?.view.picture.canvas.content { true } else { false } }
+    await until("and it goes with the run", 25) { stage.tiles.isEmpty && !run.isRunning }
+}
+
+/// The devices there really are on this Mac right now, only looked at.
+func devices() async {
+    let stage = peek.stage
+    guard await until("there are devices", 15, { !peek.allDevices.isEmpty }) else { return }
+    await wait(3)
+    // A page a run opened goes with it, any moment.
+    for device in peek.allDevices where device.run == nil {
         peek.watch(device)
         let tile = { peek.sessions.all.first { $0.device == device.id }.flatMap { stage[$0.id] } }
-        await until("\(device.name) shows", 6) { tile()?.isShown == true && stage.isStill }
+        await until("\(device.name) shows", 8) { tile()?.isShown == true && stage.isStill }
         guard let tile = tile() else { continue }
-        say("  \(tile.view.picture.canvas.size), \(tile.rect.rect.size)")
-        await wait(0.3)
-        await picture("argent-\(device.id)", tile.panel)
+        let used = cpu()
+        await wait(1)
+        say("  \(device.kind), by \(type(of: tile.feed!)): \(tile.view.picture.canvas.size), \(tile.rect.rect.size), \(String(format: "%.1f", (cpu() - used) * 100)) % of a core")
+        await picture("devices-\(device.id)", tile.panel)
     }
 }
 

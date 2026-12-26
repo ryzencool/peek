@@ -133,10 +133,15 @@ func drag(_ panel: NSPanel, from a: CGPoint, by: CGVector, steps: Int = 24, paus
 
 /// `peek nsh test <name>` in the toy project.
 func test(_ name: String, shell: Bool = false) -> Process {
+    let line = ["nsh", "test", "\(name).test.tsx", "--target", "macos", "--headless"]
+    return start(shell ? ["/bin/sh", "-c", line.joined(separator: " ")] : line)
+}
+
+/// `peek` with that command, there.
+func start(_ line: [String]) -> Process {
     let p = Process()
     p.executableURL = URL(filePath: command)
-    let line = ["nsh", "test", "\(name).test.tsx", "--target", "macos", "--headless"]
-    p.arguments = shell ? ["/bin/sh", "-c", line.joined(separator: " ")] : line
+    p.arguments = line
     p.currentDirectoryURL = URL(filePath: toy)
     p.standardOutput = FileHandle.nullDevice
     p.standardError = FileHandle.nullDevice
@@ -155,7 +160,14 @@ func cpu() -> Double {
 }
 
 let defaults = UserDefaults(suiteName: "peek.e2e.\(getpid())")!
-let peek = Peek(defaults: defaults)
+/// Not what others do at the moment on the devices there are.
+let tools: [DeviceTool] = switch only {
+case "device": [Argent()]
+case "pages": [Pages()]
+case "devices": Peek.allTools
+default: []
+}
+let peek = Peek(tools: tools, defaults: defaults)
 
 final class Delegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {

@@ -10,7 +10,7 @@ Tests go on in the background while a small live picture of the app or device fl
 
 <img src="docs/peek.png" width="720" alt="Peek's floating window over a running test, and over one that failed">
 
-Made for apps built with [NSH](https://github.com/longbridge/nsh) and tested with `nsh test`, and for simulators, emulators and Chromium pages driven by [Argent](https://github.com/software-mansion/argent). Any other app can be watched from the menu bar.
+It shows Mac apps tested with [NSH](https://github.com/longbridge/nsh)'s `nsh test`, Electron apps, iOS simulators, Android emulators and phones, and the browsers [Playwright](https://playwright.dev) and Puppeteer run without a window; and whatever [Argent](https://github.com/software-mansion/argent) drives. Any other app can be watched from the menu bar.
 
 ## Use
 
@@ -20,15 +20,19 @@ Put `peek` before the command you already run:
 peek nsh test form.test.tsx --target macos --headless
 ```
 
-Output, input, signals and the exit code stay the same, and Peek opens by itself. It works through scripts too: `peek pnpm test`.
+Output, input, signals and the exit code stay the same, and Peek opens by itself. It works through scripts too: `peek pnpm test`. A run that opens several apps or pages shows one after the other.
 
-Devices need no command: one that Argent uses shows by itself, and goes three minutes after it was used last. To see whether a test on it passed, and why not:
+A test on a device needs to be known by it. Peek sees which simulator `xcrun simctl` starts the app on, and otherwise goes by `--device`, `--udid`, `-destination`, `ANDROID_SERIAL`, or the only Android device there is:
 
 ```sh
+peek nsh test form.test.tsx --target ios
+peek maestro --device emulator-5554 test buy.yaml
 peek argent e2e run checkout
 ```
 
-Click a device to take it in your own hands, large, without Device Hub: the mouse is a finger, two fingers scroll, and the keyboard types. A swipe up from the lower edge goes home on iOS; the right mouse button is Back on Android. Click elsewhere to send it back.
+A device that Argent uses shows without any command, and goes three minutes after it was used last. Every other that runs is in the menu.
+
+Click a device to take it in your own hands, large, without Device Hub: the mouse is a finger, two fingers scroll, and the keyboard types. A swipe up from the lower edge goes home on iOS; the right mouse button is Back on Android. Click elsewhere to send it back. On an iOS simulator, touches need Argent; the picture does not. A page takes the mouse and the keyboard as they are.
 
 | To | Do |
 |---|---|
@@ -56,7 +60,8 @@ scripts/install.sh    # Peek.app in /Applications, `peek` in ~/.local/bin
 - `cli/` (Rust) is the `peek` command. It runs yours as it is, and loads a small helper into the apps it starts.
 - `cli/agent/` is that helper. An app run by `nsh test --headless` cannot be brought forward from outside: it may not become active, and its windows lie below the desktop. From inside it can. The helper also tells Peek the ids of its windows' layers, and Peek shows those layers themselves: nothing is recorded or copied.
 - `app/` (Swift) is Peek.
-- A tool that drives devices is an adapter, `DeviceTool` in `app/Sources/PeekKit/Devices.swift`: which devices it has open, when each was used, and where its screen and touches are. `Argent.swift` is the first. It asks Argent's own server on this Mac, and never starts a device or a service.
+- A tool that drives devices is an adapter, `DeviceTool` in `app/Sources/PeekKit/Devices.swift`: which devices there are, when each was used, and its screen and touches. `Simulators.swift` shows the memory a simulator draws to, without a copy; `Android.swift` asks the `adb` server for a film of the screen; `Pages.swift` finds the headless Chromium a run started, by its developer tools; `Argent.swift` asks Argent's own server. Looking never starts a device or a service.
+- A headless Chromium that Playwright starts can only be seen by Playwright. Under `peek` it is also given a debugging port, open to this Mac alone.
 - They talk over Unix sockets in `~/.peek`, and nobody waits for anybody: without Peek, the test runs all the same.
 
 Showing another app's layers and giving it the front use macOS interfaces that are not public, so a new macOS may break them. The helper is loaded only into what you start with `peek`, and not into apps that macOS protects from it.
@@ -68,7 +73,7 @@ swift test && cargo test    # the logic
 scripts/e2e.sh              # real tests, real pictures and mouse events, in windows nobody sees
 ```
 
-`scripts/e2e.sh` needs the `nsh` command. It takes neither the front, the keyboard nor the mouse, and fails if a window of its own shows even for a moment. `scripts/e2e.sh argent` looks at the devices Argent has open right now, without touching them. `scripts/front.sh` does take the front, three times in about ten seconds.
+`scripts/e2e.sh` needs the `nsh` command. It takes neither the front, the keyboard nor the mouse, and fails if a window of its own shows even for a moment. `scripts/e2e.sh devices` looks at the devices there are on this Mac right now, without touching them. `scripts/front.sh` does take the front, three times in about ten seconds.
 
 ## License
 

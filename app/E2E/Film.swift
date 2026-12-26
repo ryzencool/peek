@@ -33,8 +33,8 @@ final class Film: NSObject, SCStreamOutput {
     }
 
     nonisolated func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard let picture = Picture(sample) else { return }
-        let image = CIImage(cvPixelBuffer: picture.buffer)
+        guard let buffer = Picture(sample)?.buffer else { return }
+        let image = CIImage(cvPixelBuffer: buffer)
         if let made = context.createCGImage(image, from: image.extent) {
             frames.append((sample.presentationTimeStamp.seconds, made))
         }

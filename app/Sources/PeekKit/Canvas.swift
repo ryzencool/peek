@@ -16,6 +16,7 @@ final class Canvas {
     private let image = CALayer()
     private var hosts: [CALayer] = []
 
+    private static let changed = Selector(("setContentsChanged"))
     private static let host = NSClassFromString("CALayerHost") as? CALayer.Type
 
     init(_ content: Content? = nil) {
@@ -66,6 +67,10 @@ final class Canvas {
     private func put(_ contents: Any?, crop: CGRect, turn: Turn = .none) {
         hosts.forEach { $0.removeFromSuperlayer() }
         hosts = []
+        if let new = contents as AnyObject?, new === image.contents as AnyObject?, image.responds(to: Self.changed) {
+            // The same memory, drawn to again.
+            image.perform(Self.changed)
+        }
         image.contents = contents
         image.contentsRect = crop
         image.bounds.size = turn.isSideways ? CGSize(width: size.height, height: size.width) : size

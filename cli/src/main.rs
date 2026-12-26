@@ -23,6 +23,7 @@ mod wire;
 
 const LOADER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/loader.dylib"));
 const HELPER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/helper.dylib"));
+const BROWSERS: &[u8] = include_bytes!("../agent/browsers.cjs");
 
 /// The command, for the signals passed on to it.
 static CHILD: AtomicI32 = AtomicI32::new(0);
@@ -35,10 +36,14 @@ fn main() -> ExitCode {
         args.remove(0);
     }
     if args.first().is_none_or(|a| a == "--help" || a == "-h") {
-        println!("Usage: peek <command>...\n\nRuns the command and shows the apps and devices it tests in Peek, e.g.\n  peek nsh test form.test.tsx --target macos --headless\n  peek argent e2e run checkout");
+        println!("Usage: peek <command>...\n\nRuns the command and shows the apps, devices and pages it tests in Peek, e.g.\n  peek nsh test form.test.tsx --target macos --headless\n  peek argent e2e run checkout\n  peek pnpm playwright test");
         return ExitCode::from(if args.is_empty() { 2 } else { 0 });
     }
     let dir = wire::dir();
+    if args[0] == "--drives" {
+        drives(&dir, &args[1..]);
+        return ExitCode::SUCCESS;
+    }
     let run = std::process::id();
     let mut command = Command::new(&args[0]);
     command.args(&args[1..]);
@@ -49,6 +54,10 @@ fn main() -> ExitCode {
         _ if e2e(&words).is_some() => {}
         Ok((loader, helper)) => {
             through_shells(&mut command, &loader);
+            // Quoted, as its folder may have a space in its name.
+            let mut options = env::var("NODE_OPTIONS").unwrap_or_default();
+            options.push_str(&format!(" --require \"{}\"", loader.with_file_name("browsers.cjs").display()));
+            command.env("NODE_OPTIONS", options.trim());
             let mut inserted = loader.into_os_string();
             if let Some(others) = env::var_os("DYLD_INSERT_LIBRARIES") {
                 inserted.push(":");
@@ -64,7 +73,7 @@ fn main() -> ExitCode {
     let folder = env::current_dir().unwrap_or_default();
     let title = title(&args, &folder);
     command.env("PEEK_TITLE", &title);
-    let started = wire::run(run, &title, &folder, device(&args).as_deref());
+    let started = wire::run(run, &title, &folder, device(&args, env::var("ANDROID_SERIAL").ok()).as_deref());
     if wire::tell(&dir, &started).is_err() {
         open_peek(dir.clone(), started);
     }
@@ -101,22 +110,49 @@ fn main() -> ExitCode {
     ExitCode::from(code as u8)
 }
 
-/// The device a command drives: the one it names, or empty for a test of
-/// Argent's that leaves the choice to it. (A headless one is in a simulator
-/// of its own, whatever it names.)
-fn device(args: &[OsString]) -> Option<String> {
+/// The device a command drives: the one it names; `android` for the only
+/// one of those there is; or empty for a test of Argent's that leaves the
+/// choice to it. (A headless one is in a simulator of its own, whatever it
+/// names: `drives` tells which.)
+fn device(args: &[OsString], serial: Option<String>) -> Option<String> {
     let words: Vec<_> = args.iter().map(|a| a.to_string_lossy()).collect();
     if words.iter().any(|w| w == "--headless") {
         return None;
     }
-    let named = words.iter().enumerate().find_map(|(i, w)| match w.split_once('=') {
-        Some(("--device" | "--udid" | "--serial", id)) => Some(id),
-        _ if matches!(&**w, "--device" | "--udid" | "--serial") => words.get(i + 1).map(|w| &**w),
-        _ => None,
-    });
+    let after = |names: &[&str]| {
+        words.iter().enumerate().find_map(|(i, w)| match w.split_once('=') {
+            Some((name, value)) if names.contains(&name) => Some(value.to_owned()),
+            _ if names.contains(&&**w) => words.get(i + 1).map(|w| w.clone().into_owned()),
+            _ => None,
+        })
+    };
     // Of several, `name=id` each, the first.
-    let named = named.map(|id| id.rsplit('=').next().unwrap_or(id).to_owned());
-    named.or_else(|| e2e(&words).map(|_| String::new()))
+    let named = after(&["--device", "--udid", "--serial"]).map(|id| id.rsplit('=').next().unwrap_or(&id).to_owned());
+    // Xcode's: `platform=iOS Simulator,name=iPhone 17`.
+    let xcode = || {
+        let destination = after(&["-destination"])?;
+        let of = |key: &str| destination.split(',').find_map(|p| p.trim().strip_prefix(key).map(str::to_owned));
+        of("id=").or_else(|| of("name="))
+    };
+    let android = || (after(&["--target"])? == "android").then(|| "android".to_owned());
+    named.or_else(xcode).or(serial).or_else(android).or_else(|| e2e(&words).map(|_| String::new()))
+}
+
+/// `xcrun simctl …`, somewhere in a run: starting an app on a simulator, it
+/// says which one the run drives.
+fn drives(dir: &Path, args: &[OsString]) {
+    let words: Vec<_> = args.iter().map(|a| a.to_string_lossy()).collect();
+    let run = env::var("PEEK_RUN").ok().and_then(|r| r.parse().ok());
+    if let (Some(run), Some(device)) = (run, simulator(&words)) {
+        let _ = wire::tell(dir, &wire::drives(run, device));
+    }
+}
+
+fn simulator<'a>(words: &'a [std::borrow::Cow<str>]) -> Option<&'a str> {
+    let at = words.iter().position(|w| w == "simctl")?;
+    let starts = words[at..].iter().any(|w| matches!(&**w, "install" | "launch" | "openurl"));
+    let is_id = |w: &str| w.len() == 36 && w.split('-').map(str::len).eq([8, 4, 4, 4, 12]);
+    starts.then(|| words[at..].iter().find(|w| is_id(w)).map(|w| &**w))?
 }
 
 /// The test an `argent e2e run` is of.
@@ -146,35 +182,52 @@ fn title(args: &[OsString], folder: &Path) -> String {
         .find(|a| a.contains(".test."))
         .and_then(|a| a.rsplit('/').next().and_then(|n| n.split(".test.").next()).map(str::to_owned))
         .or_else(|| e2e(&all).map(stem))
+        .or_else(|| words().find(|a| a.ends_with(".yaml") || a.ends_with(".yml")).map(|a| stem(a)))
         .or_else(|| words().next().and_then(|a| a.rsplit('/').next().map(str::to_owned)))
         .unwrap_or_default();
     if project.is_empty() { what } else { format!("{project} · {what}") }
 }
 
 /// The system's own programs (`sh`, `env`) start what they run without the
-/// library, as in `peek pnpm test`: there `nsh` is one that puts it back.
+/// library, as in `peek pnpm test`: there `node` and `nsh` are ones that put
+/// it back. And `xcrun` is one that says which simulator is driven. Each
+/// stands before the real one on the path, whichever that is where it is
+/// called.
 fn through_shells(command: &mut Command, loader: &Path) {
     use std::os::unix::fs::PermissionsExt;
-    let Some(bin) = loader.parent().map(|d| d.join("bin")) else { return };
-    let paths = env::var_os("PATH").unwrap_or_default();
-    let found = env::split_paths(&paths).filter(|d| *d != bin).map(|d| d.join("nsh")).find(|p| p.is_file());
-    let (Some(nsh), Ok(path)) = (found, env::join_paths([bin.clone()].into_iter().chain(env::split_paths(&paths)))) else {
-        return;
-    };
+    let (Some(bin), Ok(peek)) = (loader.parent().map(|d| d.join("bin")), env::current_exe()) else { return };
     let quoted = |p: &Path| format!("'{}'", p.to_string_lossy().replace('\'', r"'\''"));
-    let script = format!("#!/bin/sh\nDYLD_INSERT_LIBRARIES={} exec {} \"$@\"\n", quoted(loader), quoted(&nsh));
-    let shim = bin.join("nsh");
-    let put = || {
-        if fs::read_to_string(&shim).is_ok_and(|s| s == script) {
-            return Ok(());
+    let library = format!("DYLD_INSERT_LIBRARIES={} ", quoted(loader));
+    let first = format!("[ \"$1\" = simctl ] && {} --drives \"$@\"\n", quoted(&peek));
+    let paths = env::var_os("PATH").unwrap_or_default();
+    let mut path: Vec<PathBuf> = env::split_paths(&paths).filter(|d| !d.starts_with(&bin)).collect();
+    for (name, first, with) in [("nsh", "", &*library), ("node", "", &*library), ("xcrun", &*first, "")] {
+        // One that is not there must not seem to be.
+        if !path.iter().any(|d| d.join(name).is_file()) {
+            continue;
         }
-        fs::create_dir_all(&bin)?;
-        let part = bin.join(format!("nsh.{}", std::process::id()));
-        fs::write(&part, &script)?;
-        fs::set_permissions(&part, fs::Permissions::from_mode(0o755))?;
-        fs::rename(&part, &shim)
-    };
-    if put().is_ok() {
+        let dir = bin.join(name);
+        let script = format!(
+            "#!/bin/sh\n{first}IFS=:\nfor d in $PATH; do\n    case $d in {}/*) continue ;; esac\n    \
+             [ -f \"$d/{name}\" ] && [ -x \"$d/{name}\" ] && {with}exec \"$d/{name}\" \"$@\"\ndone\nexit 127\n",
+            quoted(&bin)
+        );
+        let put = || {
+            if fs::read_to_string(dir.join(name)).is_ok_and(|s| s == script) {
+                return Ok(());
+            }
+            fs::create_dir_all(&dir)?;
+            // Whole or not at all: another run may call it meanwhile.
+            let part = dir.join(format!("{name}.{}", std::process::id()));
+            fs::write(&part, &script)?;
+            fs::set_permissions(&part, fs::Permissions::from_mode(0o755))?;
+            fs::rename(&part, dir.join(name))
+        };
+        if put().is_ok() {
+            path.insert(0, dir);
+        }
+    }
+    if let Ok(path) = env::join_paths(path) {
         command.env("PATH", path);
     }
 }
@@ -182,7 +235,7 @@ fn through_shells(command: &mut Command, loader: &Path) {
 /// The libraries on disk, each version in a folder of its own.
 fn libraries(dir: &Path) -> io::Result<(PathBuf, PathBuf)> {
     let mut hasher = DefaultHasher::new();
-    (LOADER, HELPER).hash(&mut hasher);
+    (LOADER, HELPER, BROWSERS).hash(&mut hasher);
     let lib = dir.join("lib").join(format!("{:016x}", hasher.finish()));
     fs::create_dir_all(&lib)?;
     fs::create_dir_all(dir.join("apps"))?;
@@ -196,6 +249,7 @@ fn libraries(dir: &Path) -> io::Result<(PathBuf, PathBuf)> {
         }
         Ok::<_, io::Error>(path)
     };
+    put("browsers.cjs", BROWSERS)?;
     Ok((put("loader.dylib", LOADER)?, put("helper.dylib", HELPER)?))
 }
 
@@ -305,18 +359,33 @@ mod tests {
         assert_eq!(title(&args("nsh test tests/form.test.tsx --headless"), folder), "counter · form");
         assert_eq!(title(&args("/bin/nsh test"), folder), "counter · nsh");
         assert_eq!(title(&args("argent e2e run --json e2e/checkout.yaml"), folder), "counter · checkout");
+        assert_eq!(title(&args("maestro test flows/buy.yaml"), folder), "counter · buy");
         assert_eq!(title(&args("npx @swmansion/argent e2e run checkout"), folder), "counter · checkout");
     }
 
     #[test]
     fn a_run_says_which_device_it_drives() {
-        let of = |line: &str| device(&line.split(' ').map(OsString::from).collect::<Vec<_>>());
+        let of = |line: &str| device(&line.split(' ').map(OsString::from).collect::<Vec<_>>(), None);
         assert_eq!(of("argent e2e run checkout --device emulator-5554").as_deref(), Some("emulator-5554"));
         assert_eq!(of("argent e2e run chat --device=alice=A1 --device bob=B2").as_deref(), Some("A1"));
         assert_eq!(of("argent e2e run checkout").as_deref(), Some(""));
         assert_eq!(of("nsh test a.test.tsx --target ios --device A1").as_deref(), Some("A1"));
         assert_eq!(of("nsh test a.test.tsx --target ios --device A1 --headless"), None);
         assert_eq!(of("nsh test a.test.tsx --target macos --headless"), None);
+        assert_eq!(of("nsh test a.test.tsx --target android").as_deref(), Some("android"));
+        assert_eq!(of("xcodebuild test -destination platform=iOS,name=Mine").as_deref(), Some("Mine"));
+        assert_eq!(device(&["gradle".into()], Some("emulator-5556".into())).as_deref(), Some("emulator-5556"));
+    }
+
+    #[test]
+    fn a_simulator_is_known_by_what_is_started_on_it() {
+        let id = "A1A1A1A1-0000-4000-8000-000000000001";
+        let of = |line: &str| simulator(&line.split(' ').map(Into::into).collect::<Vec<_>>()).map(str::to_owned);
+        assert_eq!(of(&format!("simctl launch --console-pty {id} com.a.b")).as_deref(), Some(id));
+        assert_eq!(of(&format!("simctl install {id} /x/A.app")).as_deref(), Some(id));
+        assert_eq!(of("simctl list devices -j"), None);
+        assert_eq!(of(&format!("simctl shutdown {id}")), None);
+        assert_eq!(of("swift --version"), None);
     }
 
     #[test]

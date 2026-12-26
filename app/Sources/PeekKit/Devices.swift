@@ -2,8 +2,13 @@ import Foundation
 
 /// A simulator, an emulator, a phone, or a page in Chromium.
 nonisolated struct Device: Equatable, Sendable {
+    enum Kind: Sendable { case ios, android, page }
+
     let id: String
     var name: String
+    var kind = Kind.ios
+    /// The run that started it, for one that is that run's alone.
+    var run: Int32?
 
     /// Whether a command that says `word` means this one.
     func answers(to word: String) -> Bool {
@@ -11,54 +16,19 @@ nonisolated struct Device: Equatable, Sendable {
     }
 }
 
-/// How a tool that drives devices lets Peek see them, and reach them. Another
-/// tool is another one of these: Peek knows nothing else of it.
+/// A way to devices: which there are, and to their screens. Another tool, or
+/// another kind of device, is another one of these: Peek knows nothing else
+/// of it. Looking never starts a device.
 protocol DeviceTool: AnyObject {
-    /// Told again and again of every device the tool has open.
+    /// Told again and again of every device there is, and when each was used,
+    /// as far as the tool knows.
     var told: (([Device], [Uses.Use]) -> Void)? { get set }
     func start()
-    /// Nil while the tool does not have that device open: looking at one
-    /// never starts anything. `afresh` when the last one led nowhere.
-    func link(to id: String, afresh: Bool) async -> DeviceLink?
+    func screen(of id: String) -> DeviceScreen
 }
 
-/// The way to a device: its screen as a stream of JPEGs, and a socket that
-/// takes touches and keys.
-nonisolated struct DeviceLink: Equatable, Sendable {
-    enum Kind: Sendable { case ios, android, chromium }
-
-    let kind: Kind
-    let screen: URLRequest
-    let touch: URLRequest
-    /// Which of its screens, for one that folds.
-    var panel: Int?
-    /// How the picture is turned to stand upright.
-    var turn = Turn.none
-}
-
-/// Quarters of a turn, clockwise, from how a screen draws to how it is read.
-nonisolated enum Turn: Int, Sendable {
-    case none, right, half, left
-
-    var isSideways: Bool { self == .right || self == .left }
-
-    /// Where on the screen a point of the upright picture is; both from 0 to
-    /// 1, y down.
-    func onScreen(_ p: CGPoint) -> CGPoint {
-        switch self {
-        case .none: p
-        case .right: CGPoint(x: p.y, y: 1 - p.x)
-        case .half: CGPoint(x: 1 - p.x, y: 1 - p.y)
-        case .left: CGPoint(x: 1 - p.y, y: p.x)
-        }
-    }
-
-    /// The edge of the screen that is the upright picture's lower one.
-    var lowerEdge: String { ["bottom", "right", "top", "left"][rawValue] }
-}
-
-/// Which of the devices a tool has open are worth a picture: those it uses,
-/// and those the person asked for.
+/// Which of the devices there are are worth a picture: those a tool uses, and
+/// those the person asked for.
 nonisolated struct Uses {
     struct Use: Equatable, Sendable {
         let id: String
