@@ -1,0 +1,64 @@
+---
+title: 开始使用
+description: 装上 Peek，跑第一个测试，再让 Agent 学会用它。
+---
+
+import { LinkCard, CardGrid, Steps } from "@astrojs/starlight/components";
+import Shot from "../../../components/Shot.astro";
+import tile from "../../../assets/docs/tile.png";
+
+UI 测试在后台跑的时候，Peek 在屏幕角落给你一小块实时画面。想细看就点一下，它到前台来；再点一下，回去接着跑。
+
+<Shot src={tile} alt="Peek 的悬浮窗：测试正在茶铺里填优惠码，右上角是暂停、切到前台和关闭" />
+
+## 安装
+
+需要 macOS 26、Xcode 26 和 [Rust](https://rustup.rs)。
+
+```sh
+git clone https://github.com/ryzencool/peek.git && cd peek
+scripts/install.sh
+```
+
+它会编译 Peek，装进“应用程序”，并把 `peek` 命令放到 `~/.local/bin`。看看命令在不在：
+
+```sh
+peek --help
+```
+
+提示 `command not found`，说明 `~/.local/bin` 不在 PATH 里，加上再新开一个终端：
+
+```sh
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
+```
+
+## 跑第一个测试
+
+<Steps>
+
+1. 在你平常的测试命令前面加上 `peek`：
+
+   ```sh
+   peek pnpm test
+   ```
+
+2. 屏幕角落出现画面。鼠标移上去可以暂停，点一下到前台。
+
+3. 通过的打个勾，两秒后自己消失；失败的留着，写明原因。点一下，看它是怎么坏的。
+
+</Steps>
+
+不用先打开 Peek，命令会替你打开。输出、输入和退出码都和原来一样，所以脚本里也能放心加。
+
+## 让 Agent 也会用
+
+打开 Peek 的**设置**，打开**教 Agent 使用 Peek**。Claude Code、Codex 和 Cursor 从下一次对话开始，跑 UI 测试时就会自己加上 `peek`，失败了自己看截图。
+
+## 接下来
+
+<CardGrid>
+  <LinkCard title="我用的工具怎么跑" href="/docs/guide/run/" />
+  <LinkCard title="查一个失败的测试" href="/docs/guide/history/" />
+  <LinkCard title="圈出问题发给 Agent" href="/docs/guide/draw/" />
+  <LinkCard title="画面没出现？" href="/docs/reference/trouble/" />
+</CardGrid>

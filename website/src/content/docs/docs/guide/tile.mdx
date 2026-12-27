@@ -1,0 +1,52 @@
+---
+title: 悬浮窗
+description: 暂停测试、切到前台、挪位置、改大小，以及四种颜色的意思。
+---
+
+import { Aside } from "@astrojs/starlight/components";
+import Shot from "../../../../components/Shot.astro";
+import tile from "../../../../assets/docs/tile.png";
+import failed from "../../../../assets/docs/failed.png";
+import asks from "../../../../assets/docs/asks.png";
+
+<Shot src={tile} alt="鼠标移到悬浮窗上，出现暂停、切到前台和关闭三个按钮" />
+
+| 做什么 | 怎么做 |
+|---|---|
+| 切到前台，再放回去 | 点画面，或按 <kbd>⌃⌥P</kbd> |
+| 暂停，继续 | 鼠标移到画面上，点 ❚❚ |
+| 挪位置 | 拖动，松手滑进最近的角落 |
+| 停在任意位置 | 按住 <kbd>⌘</kbd> 松手 |
+| 改大小 | 拖带弧线的那个角，或在触控板上捏合 |
+| 收到屏幕边上 | 推出左右边；点露出的那一条拿回来 |
+| 整个隐藏 | 菜单栏里选**隐藏悬浮窗** |
+
+位置和大小下次还在。
+
+## 切到前台
+
+App 到了前台就是真的窗口，可以自己点、自己打字。这时测试会等着，免得和你抢；想让它接着跑，点旁边的 ▶。转去用别的 App，它会自动回到后台。
+
+设备和网页没有自己的窗口，会放大到你手里：鼠标当手指，两指滑动是滚动，键盘直接打字。iOS 从底边往上划回主屏，Android 点右键是返回，点别处就放回去。
+
+<Aside>触摸 iOS 模拟器需要装 [Argent](https://github.com/software-mansion/argent)，只看不需要。</Aside>
+
+## 暂停
+
+暂停的是测试，不是 App：App 还活着，动画照样放。测试里的超时也一起停下，想看多久都行，不会因此失败。
+
+Argent 自己的测试在设备上执行，暂停不了。
+
+## 颜色
+
+<div class="row">
+  <Shot src={failed} alt="失败的测试：红色边框，写着原因" />
+  <Shot src={asks} alt="Agent 请你看看：蓝色边框，写着它的问题" />
+</div>
+
+| 边框 | 意思 |
+|---|---|
+| 没有 | 正在跑 |
+| 红色 | 失败。留着等你看，关掉或重跑才会走 |
+| 橙色 | 你动过之后才失败的，可能是你碰的，先重跑一次 |
+| 蓝色 | Agent 做完了，请你看看 |

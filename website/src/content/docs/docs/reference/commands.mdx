@@ -1,0 +1,28 @@
+---
+title: 命令
+description: peek 命令的全部用法。
+---
+
+| 命令 | |
+|---|---|
+| `peek <命令…>` | 运行这条命令，并显示它打开的 App、设备和网页 |
+| `peek show` | 这个项目录过的测试，没修好的在前 |
+| `peek show <测试>` | 其中一个的原因、代码和关键画面 |
+| `peek review [测试] [-m 问题]` | 请你看看最近一次，等你答复 |
+| `peek skill` | 打印 Skill 的内容 |
+| `peek skill --install` | 装上 Skill |
+| `peek skill --remove` | 去掉 Skill |
+
+`<测试>` 可以是名字 `checkout`，也可以是文件 `e2e/checkout.test.ts`。
+
+要跑的程序恰好叫 `show`、`review` 或 `skill`，写成 `peek -- show`。
+
+## 退出码
+
+`peek <命令…>` 的退出码就是那条命令的。大于 128 表示它是被停掉的，不算测试失败。
+
+`peek show` 和 `peek review` 成功时是 0，找不到测试或 Peek 没有回应时是 1。
+
+## 在 CI 里
+
+没装 Peek 的机器上没有 `peek` 命令，所以不要写进 `package.json` 的脚本，只在自己敲命令时加。

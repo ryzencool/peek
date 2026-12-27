@@ -1,0 +1,201 @@
+---
+import "../styles/home.css";
+
+const title = "Peek · 看着测试跑，不被它打断";
+const description = "后台跑着的 UI 测试，变成屏幕角落里的一小块实时画面。点一下到眼前，失败停在坏掉的那一刻，圈出来就能发给 Agent。支持 NSH、Electron、Playwright、iOS 模拟器和 Android。macOS，开源。";
+const repo = "https://github.com/ryzencool/peek";
+const works = ["NSH", "Electron", "Playwright", "Puppeteer", "iOS 模拟器", "Android 模拟器", "Android 手机", "Argent", "ego lite"];
+const kinds = [["desk", "Mac App"], ["phone", "iPhone"], ["droid", "Android"], ["web", "网页"]];
+const whens = [
+  ["running", "Agent 改界面，你在一旁看着它长出来。"],
+  ["passed", "测试在后台跑，你接着写代码。"],
+  ["failed", "昨天还好好的，今天从哪一步开始不对？"],
+  ["asks", "改完了，它请你过目。"],
+];
+// name, layout, seconds, broken, dark, when
+const cards = [
+  ["结账", "desk", 7.7, true, false, "17:08", "0:08"],
+  ["手机结账", "phone", 9.3, false, false, "17:05", "0:09"],
+  ["深色外观", "desk", 5.2, false, true, "16:41", "0:12"],
+  ["网页结账", "web", 9.3, false, false, "16:27", "0:10"],
+  ["优惠码", "desk", 6.8, false, false, "15:12", "0:07"],
+  ["Android 结账", "droid", 6.8, false, true, "14:57", "0:11"],
+] as const;
+const icon = (d: string) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const tools = [
+  ["pen", "画笔", icon('<path d="M3 15c3-7 6-10 7-9s-4 9-2 10 5-7 7-6-2 6 0 7 3-1 5-3"/>')],
+  ["arrow", "箭头", icon('<path d="M6 18 18 6M9 6h9v9"/>')],
+  ["box", "方框", icon('<rect x="4" y="6" width="16" height="12" rx="2.500"/>')],
+  ["words", "文字", "Aa"],
+];
+---
+
+<!doctype html>
+<html lang="zh-Hans">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href="https://peek.dinoai.fun/" />
+    <link rel="icon" href="/favicon.png" type="image/png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="theme-color" content="#5da0ff" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content="https://peek.dinoai.fun/" />
+    <meta property="og:image" content="https://peek.dinoai.fun/og.jpg" />
+    <meta name="twitter:card" content="summary_large_image" />
+  </head>
+  <body>
+    <a class="skip" href="#main">跳到内容</a>
+    <header>
+      <a class="brand" href="/"><img src="/favicon.png" alt="" width="30" height="30" />Peek</a>
+      <nav aria-label="站点"><a href="/docs/">文档</a><a href={repo}>GitHub</a><a class="button small" href="#install">安装</a></nav>
+    </header>
+
+    <main id="main">
+      <section class="hero" data-scene="hero">
+        <div>
+          <h1>测试在跑，<br />你忙你的。</h1>
+          <p>Peek 把后台的 UI 测试，变成屏幕角落里的一小块实时画面。</p>
+          <div class="actions"><a class="button" href="#install">安装</a><a class="button soft" href="/docs/">使用文档</a></div>
+        </div>
+        <div class="slot" data-slot="hero"></div>
+      </section>
+
+      <section class="come" data-scene="come">
+        <div class="stay">
+          <h2 class="one">点一下，<br />到眼前。</h2>
+          <h2 class="two">再点一下，<br />回角落。</h2>
+        </div>
+      </section>
+
+      <section class="any" data-scene="any">
+        <h2>什么都能看。</h2>
+        <div class="stage"><div class="slot" data-slot="any"></div></div>
+        <div class="tabs" role="radiogroup" aria-label="测的是什么">
+          {kinds.map(([id, name], i) => <button type="button" role="radio" aria-checked={i ? "false" : "true"} tabindex={i ? -1 : 0} data-kind={id}>{name}</button>)}
+        </div>
+        <ul class="works">{works.map((w) => <li>{w}</li>)}</ul>
+      </section>
+
+      <section class="hold-it" data-scene="hold">
+        <div>
+          <h2>先别动，<br />让我看看。</h2>
+          <output class="clock" aria-label="测试已经跑了"><span>0</span><i>.</i><span>0</span><small>秒</small></output>
+          <h3>暂停测试，超时也跟着停。</h3>
+        </div>
+        <div class="slot" data-slot="hold"></div>
+      </section>
+
+      <section class="broke" data-scene="failed">
+        <h2>坏在哪一刻，<br />就停在哪一刻。</h2>
+        <div class="case">
+          <div class="versus" style="--at:50%">
+            <div class="frame" data-shop="desk" data-t="7.7" data-broken data-now></div>
+            <div class="then"><div class="frame" data-shop="desk" data-t="7.7" data-then></div></div>
+            <span class="edge" aria-hidden="true"></span>
+            <b class="was">上次通过</b><b class="is-now">这次</b>
+            <input type="range" min="0" max="100" value="50" step="0.1" aria-label="上次通过和这次，各露出多少" />
+          </div>
+          <div class="told">
+            <div class="slot" data-slot="failed"></div>
+            <p class="why"><span class="bad" aria-label="失败"></span>应为 ¥162，<br />实际是 ¥-18</p>
+            <pre><span>checkout.test.ts:42</span>{"\n"}expect(total).toBe("¥162")</pre>
+          </div>
+        </div>
+        <div class="strip" role="group" aria-label="关键画面"></div>
+      </section>
+
+      <section class="mark" data-scene="mark">
+        <div class="wide">
+          <h2>圈出来，<br />发给 Agent。</h2>
+          <div class="desk-pair">
+            <div class="easel">
+              <div class="paper">
+                <div class="frame" data-shop="desk" data-t="7.7" data-broken data-paper></div>
+                <svg class="ink" aria-label="在画面上画" role="img"></svg>
+              </div>
+              <div class="tray">
+                <div class="tools" role="radiogroup" aria-label="工具">
+                  {tools.map(([id, name, mark], i) => <button type="button" role="radio" aria-checked={i ? "false" : "true"} aria-label={name} title={name} data-tool={id} set:html={mark} />)}
+                </div>
+                <button type="button" class="undo" aria-label="撤销" title="撤销" set:html={icon('<path d="M8 5 4 9l4 4M4 9h10a5.500 5.500 0 0 1 0 11h-3"/>')} />
+                <button type="button" class="button send">发送给 Agent</button>
+              </div>
+            </div>
+            <div class="side">
+              <div class="agent" aria-live="polite"><ol></ol></div>
+              <div class="slot" data-slot="mark"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="reads" data-scene="reads">
+        <h2>不用你说，<br />它自己也会看。</h2>
+        <div class="shell">
+          <pre><code><b>$</b> peek pnpm test checkout{"\n"}<i>✗ 结账{"\n"}  expected "¥-18" to be "¥162"</i>{"\n"}<em>peek:</em> how it looked, as pictures to read:{"\n"}<em>peek:</em>   when it failed: …/failed.png{"\n"}<em>peek:</em> looks unlike the last run that passed from 0:07 on:{"\n"}<em>peek:</em>   now:         …/differs.png{"\n"}<em>peek:</em>   passed then: …/differs-passed.png{"\n"}<em>peek:</em> code: …/checkout.test.ts:42</code></pre>
+          <div class="pair"><figure><div class="frame" data-shop="desk" data-t="7.7" data-broken></div><figcaption>failed.png</figcaption></figure><figure><div class="frame" data-shop="desk" data-t="7.7"></div><figcaption>differs-passed.png</figcaption></figure></div>
+        </div>
+        <h3><code>peek skill --install</code>Claude Code、Codex、Cursor 就都会用了。</h3>
+      </section>
+
+      <section class="all" data-scene="all">
+        <h2>跑过的，都录着。</h2>
+        <div class="cards">
+          {cards.map(([name, layout, t, broken, night, at, took]) => (
+            <div class="card" data-t={t}>
+              <div class="cover"><div class={`frame ${layout === "phone" || layout === "droid" ? "thin" : ""}`} data-shop={layout} data-t={t} data-broken={broken ? "" : undefined} data-night={night ? "" : undefined}></div><small>{took}</small><u></u></div>
+              <p>{broken && <span class="bad" aria-label="失败"></span>}<b>{name}</b><time>{at}</time></p>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section class="when" data-scene="when">
+        <ol>{whens.map(([phase, words]) => <li data-phase={phase}>{words}</li>)}</ol>
+      </section>
+
+      <section class="facts" data-scene="facts">
+        <h2>不抢前台，<br />不抢键盘，<br />不抢鼠标。</h2>
+        <ul>
+          <li>录像只留在你的 Mac 上</li>
+          <li>没开 Peek，测试照跑</li>
+          <li>输出和退出码，和原来一样</li>
+          <li><a href={repo}>MIT 开源</a></li>
+        </ul>
+      </section>
+
+      <section class="install" id="install" data-scene="install">
+        <div>
+          <h2>装一个，<br />看着它。</h2>
+          <div class="command">
+            <pre><code>git clone https://github.com/ryzencool/peek.git{"\n"}cd peek && scripts/install.sh</code></pre>
+            <button type="button" data-copy>复制</button>
+          </div>
+          <p>macOS 26，编译需要 Xcode 26 和 Rust。</p>
+          <footer><a href="/docs/">使用文档</a><a href={repo}>GitHub</a><a href="https://app.dinoai.fun/">Dino 的其他应用</a></footer>
+        </div>
+        <div class="slot" data-slot="install"></div>
+      </section>
+    </main>
+
+    <div id="peek" class="tile" role="group" aria-label="Peek 的实时画面：一个正在跑的测试" data-phase="face">
+      <div class="screen"></div>
+      <div class="face"><div class="eyes"><i></i><i></i></div></div>
+      <div class="badge" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.200" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.500 4.800 4.800L19.500 7.500" /></svg></div>
+      <div class="caption"><b></b><span></span></div>
+      <div class="acts">
+        <button type="button" class="hold" aria-label="暂停"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><g class="two"><rect x="6" y="5" width="4.200" height="14" rx="1.500" /><rect x="13.800" y="5" width="4.200" height="14" rx="1.500" /></g><path class="go" d="M8 5.600c0-1 1-1.600 1.900-1.100l10 6.300c.8.500.8 1.700 0 2.200l-10 6.400c-.9.500-1.900-.1-1.900-1.100z" /></svg></button>
+        <button type="button" class="front" aria-label="到眼前，或回角落" set:html={icon('<path d="M14 5h5v5M19 5l-6 6M10 19H5v-5M5 19l6-6"/>')} />
+      </div>
+    </div>
+
+    <script>
+      import "../scripts/home";
+    </script>
+  </body>
+</html>

@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-Hans">
+<meta charset="utf-8" />
+<title>山间茶铺</title>
+<style>body { margin: 0; overflow: hidden; }</style>
+<body><div></div></body>
+<script type="module">
+  import "../src/styles/fonts.css";
+  import "./page.css";
+  import "../src/styles/shop.css";
+  import { frame } from "../src/scripts/shop";
+  const q = new URLSearchParams(location.search), shop = frame(document.querySelector("div"), q.get("on") ?? "desk", 0, q.has("broken"), q.has("night"));
+  const began = performance.now(), end = Number(q.get("until"));
+  (function next() {
+    shop.set(Math.min((performance.now() - began) / 1000, end));
+    requestAnimationFrame(next);
+  })();
+</script>
+</html>

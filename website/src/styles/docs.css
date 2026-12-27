@@ -1,0 +1,44 @@
+/* The docs, in the homepage's type and blue. */
+@import "./fonts.css";
+
+:root {
+  --sl-font: "Geist Latin", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  --sl-font-mono: "Geist Mono Latin", "PingFang SC", "Noto Sans SC", monospace;
+  --sl-content-width: 46rem;
+  --sl-color-accent-low: oklch(33% .1 262);
+  --sl-color-accent: oklch(66% .17 258);
+  --sl-color-accent-high: oklch(88% .06 256);
+  --sl-color-black: oklch(19% .028 264);
+  --sl-color-gray-6: oklch(24% .032 264);
+  --sl-color-gray-5: oklch(33% .035 264);
+}
+:root[data-theme="light"] {
+  --sl-color-accent-low: oklch(93% .03 258);
+  --sl-color-accent: oklch(54% .21 262);
+  --sl-color-accent-high: oklch(40% .16 263);
+  --sl-color-white: oklch(25% .075 264);
+  --sl-color-gray-1: oklch(29% .06 264);
+  --sl-color-gray-2: oklch(35% .05 264);
+  --sl-color-gray-3: oklch(48% .045 262);
+  --sl-color-gray-4: oklch(62% .035 262);
+  --sl-color-gray-5: oklch(87% .02 260);
+  --sl-color-gray-6: oklch(94% .014 258);
+  --sl-color-gray-7: oklch(96.5% .01 258);
+  --sl-color-black: oklch(98.6% .005 258);
+}
+.site-title { color: var(--sl-color-white); font-size: 1.2rem; letter-spacing: -.03em; gap: .5rem; }
+.site-title img { height: 1.75rem; border-radius: .4rem; }
+.sl-markdown-content { line-height: 1.8; }
+.sl-markdown-content :is(h2, h3), h1 { font-weight: 600; letter-spacing: -.025em; }
+.sl-markdown-content h2 { margin-top: 2.6em; }
+.sl-markdown-content table { display: table; width: 100%; }
+.sl-markdown-content td:first-child { white-space: nowrap; }
+.sl-markdown-content kbd { padding: .1em .45em; border-radius: .4em; background: var(--sl-color-gray-6); font: .9em var(--sl-font); box-shadow: 0 1px 0 var(--sl-color-gray-5); }
+.expressive-code .frame pre { border-radius: 12px; }
+.shot { margin-block: 1.8rem; }
+.shot img { display: block; max-width: 100%; height: auto; border-radius: 13px; box-shadow: 0 0 0 1px rgb(20 40 90 / .12), 0 24px 50px -24px rgb(20 40 100 / .4); }
+.shot.wide img { width: 100% !important; border-radius: 12px; }
+.row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 1.5rem; }
+.row > * { margin-block: .6rem 1.4rem; }
+@media (max-width: 50rem) { .sl-markdown-content td:first-child { white-space: normal; } }
+.sl-markdown-content [role="tab"] { white-space: nowrap; }

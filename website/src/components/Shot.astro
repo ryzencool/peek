@@ -1,0 +1,11 @@
+---
+import type { ImageMetadata } from "astro";
+import { Image } from "astro:assets";
+
+/** A picture of Peek, at half its pixels: `wide` is a window. */
+const { src, alt, wide = false } = Astro.props as { src: ImageMetadata; alt: string; wide?: boolean };
+---
+
+<div class:list={["shot", { wide }]}>
+  <Image src={src} alt={alt} width={src.width} style={`width:${Math.round(src.width / 2)}px`} />
+</div>

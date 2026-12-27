@@ -1,0 +1,104 @@
+---
+title: 运行测试
+description: Playwright、Electron、NSH、iOS 模拟器、Android、Argent 和 ego lite，各自怎么在 Peek 里看。
+---
+
+import { Tabs, TabItem, Aside } from "@astrojs/starlight/components";
+
+规则只有一条：**会打开 App 或网页的命令，前面加 `peek`。** 隔着脚本也行，`peek pnpm test`、`peek make e2e` 都可以。
+
+编译和单元测试不用加，它们不打开窗口。
+
+## 按工具
+
+<Tabs>
+<TabItem label="Playwright">
+
+```sh
+peek pnpm playwright test
+```
+
+Puppeteer 也一样。浏览器要保持无窗口（headless），这是它们的默认设置。目前只能看 Chromium，看不了 Firefox 和 WebKit。
+
+</TabItem>
+<TabItem label="Electron">
+
+```sh
+peek pnpm test:e2e
+```
+
+窗口在后台也是活的，点一下画面就切到真正的窗口。
+
+</TabItem>
+<TabItem label="NSH">
+
+```sh
+peek nsh test form.test.tsx --target macos --headless
+peek nsh test form.test.tsx --target ios
+peek nsh test form.test.tsx --target android
+```
+
+</TabItem>
+<TabItem label="iOS 模拟器">
+
+```sh
+peek xcodebuild test -scheme App -destination 'platform=iOS Simulator,name=iPhone 17'
+peek maestro --device <UDID> test buy.yaml
+```
+
+用 `xcrun simctl` 启动 App 的脚本，Peek 看得出是哪台模拟器。别的命令要写明设备，见[在哪台设备上](#在哪台设备上)。
+
+</TabItem>
+<TabItem label="Android">
+
+```sh
+peek maestro --device emulator-5554 test buy.yaml
+ANDROID_SERIAL=emulator-5554 peek ./gradlew connectedAndroidTest
+```
+
+模拟器和连着的手机都可以。
+
+</TabItem>
+<TabItem label="Argent">
+
+```sh
+peek argent e2e run checkout --device <id>
+```
+
+Agent 通过 Argent 直接操作的设备不用加命令，自己出现，三分钟没人用就自己消失。
+
+</TabItem>
+<TabItem label="ego lite">
+
+不用加命令。Agent 在 ego lite 里开的任务空间会自己出现，看到 ✋ 就是轮到你操作了，点一下切过去。
+
+你自己的空间从不显示；ego lite 里的画面也从不录制，因为里面登录的是你的账号。
+
+</TabItem>
+</Tabs>
+
+## 在哪台设备上
+
+设备上的测试，Peek 从命令里认出是哪一台。它认这些写法：
+
+| 写法 | 例子 |
+|---|---|
+| `--device`、`--udid`、`--serial` | `--device emulator-5554` |
+| `-destination` | `-destination 'name=iPhone 17'` |
+| `ANDROID_SERIAL` | `ANDROID_SERIAL=emulator-5554` |
+
+只连着一台 Android 时，`--target android` 就够了。
+
+## 几个一起跑
+
+照常同时跑几条命令就行。它们共用一个悬浮窗，一个测试一个标签，点标签切换，或在画面上两指左右滑。
+
+## 标签上的名字
+
+Peek 用测试文件的名字，所以 `checkout.test.ts` 显示为“项目 · checkout”。按测试的内容给文件取名，一眼就知道在跑什么。
+
+同一个目录里再跑同一个文件，会接在上一次后面，失败的那个也会被它换掉。
+
+## 不加命令，直接看一个 App
+
+菜单栏里选 **观看其他 App 或设备**。开着的模拟器和手机可以直接看，看别的 App 需要允许录屏。

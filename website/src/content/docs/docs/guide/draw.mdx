@@ -1,0 +1,23 @@
+---
+title: 圈出问题发给 Agent
+description: 在任何一个画面上画箭头、画框、写字，拷贝给 Agent。
+---
+
+import Shot from "../../../../components/Shot.astro";
+import marked from "../../../../assets/docs/marked.png";
+
+“右边那个数字不对”，不如直接圈出来。[打开一个测试](/docs/guide/history/)，停在哪个画面，就在哪个画面上画。
+
+<Shot src={marked} alt="在失败的画面上框住总价，用箭头指着，写上“多减了十倍”" wide />
+
+画笔、箭头、方框，还有 <kbd>Aa</kbd>：点一下要写字的地方，直接打。画好的可以拖着挪，<kbd>⌫</kbd> 删掉最后一个，<kbd>⌘Z</kbd> 撤销。
+
+## 发给 Agent
+
+**只要图**：按 <kbd>⌘C</kbd>，画面连同画上去的一起拷走，在 Agent 里粘贴。Claude Code 里按 <kbd>⌃V</kbd>，不是 <kbd>⌘V</kbd>。
+
+**连来龙去脉一起**：在右边写一句哪里不对（不写也行），按 <kbd>⌘⏎</kbd>。粘贴出来是一段文字，有你画的截图、失败原因、代码位置、上次通过时的截图和重新运行的命令。Agent 拿到就能动手，不用再问你。
+
+测试通过了，但界面不好看，也可以这样发。
+
+如果是 Agent [请你看的](/docs/guide/agents/#请你看看)，连粘贴都省了，按 <kbd>⌘⏎</kbd> 直接送到它手里。

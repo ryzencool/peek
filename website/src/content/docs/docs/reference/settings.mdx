@@ -1,0 +1,42 @@
+---
+title: 设置与数据
+description: 录像存在哪、留多久，需要哪些权限，怎么卸载。
+---
+
+import Shot from "../../../../components/Shot.astro";
+import settings from "../../../../assets/docs/settings.png";
+
+从菜单栏的 Peek 图标打开**设置**，或在测试记录里按 <kbd>⌘,</kbd>。
+
+<Shot src={settings} alt="Peek 的设置窗口" />
+
+## 录像存在哪
+
+只在这台 Mac 的 `~/.peek/records`，只有你的账号能读，不会上传。
+
+每个测试留最近 20 次，最多两周、2 GB，超出的从最旧的删起。时长和大小都可以改；点了书签的一直留着。一次录像几百 KB 到几 MB。
+
+不想录，关掉**录下测试过程**，悬浮窗照常显示。
+
+## 权限
+
+用 `peek` 跑的测试和设备，**不需要任何权限**。
+
+从菜单里选别的 App 来看，才需要在“系统设置 → 隐私与安全性 → 录屏与系统录音”里允许 Peek。
+
+## 更新
+
+```sh
+cd peek && git pull && scripts/install.sh
+```
+
+录像和设置都会保留。
+
+## 卸载
+
+```sh
+peek skill --remove
+rm ~/.local/bin/peek
+```
+
+退出 Peek，把“应用程序”里的 Peek 移到废纸篓。录像在 `~/.peek`，不要了一起删掉。

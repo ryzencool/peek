@@ -1,0 +1,37 @@
+/* Geist for Latin only. Its files also draw ，：（ and, without a range, would
+   set them half-width in Chinese text; those go to the Chinese font instead. */
+@font-face {
+  font-family: "Geist Latin";
+  src: url("@fontsource/geist-sans/files/geist-sans-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+2013-2014, U+2022, U+20AC, U+2122, U+2190-2193, U+2212;
+}
+@font-face {
+  font-family: "Geist Latin";
+  src: url("@fontsource/geist-sans/files/geist-sans-latin-500-normal.woff2") format("woff2");
+  font-weight: 500;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+2013-2014, U+2022, U+20AC, U+2122, U+2190-2193, U+2212;
+}
+@font-face {
+  font-family: "Geist Latin";
+  src: url("@fontsource/geist-sans/files/geist-sans-latin-600-normal.woff2") format("woff2");
+  font-weight: 600;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+2013-2014, U+2022, U+20AC, U+2122, U+2190-2193, U+2212;
+}
+@font-face {
+  font-family: "Geist Mono Latin";
+  src: url("@fontsource/geist-mono/files/geist-mono-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+2013-2014, U+2022, U+20AC, U+2122, U+2190-2193, U+2212;
+}
+@font-face {
+  font-family: "Geist Mono Latin";
+  src: url("@fontsource/geist-mono/files/geist-mono-latin-500-normal.woff2") format("woff2");
+  font-weight: 500;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+2013-2014, U+2022, U+20AC, U+2122, U+2190-2193, U+2212;
+}

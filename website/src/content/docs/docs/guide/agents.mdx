@@ -1,0 +1,70 @@
+---
+title: 配合 Agent
+description: 让 Claude Code、Codex 和 Cursor 自己看测试画面，改完请你过目。
+---
+
+import { Aside } from "@astrojs/starlight/components";
+import Shot from "../../../../components/Shot.astro";
+import sheet from "../../../../assets/docs/sheet.png";
+import review from "../../../../assets/docs/review.png";
+
+## 教它一次
+
+在 Peek 的**设置**里打开**教 Agent 使用 Peek**，或者：
+
+```sh
+peek skill --install
+```
+
+这会装上一个 Skill，Claude Code、Codex 和 Cursor 都读得到。新开一个对话生效，之后跑 UI 测试时它会自己用 `peek`。Peek 更新时 Skill 一起更新；你改过的不会被覆盖。
+
+不想要了就关掉开关，或 `peek skill --remove`。
+
+## 失败了，它自己看
+
+测试失败时，输出末尾多出几行，告诉 Agent 截图在哪：失败的那一刻、开始不一样的那一刻，以及上次通过时的同一刻。
+
+```text
+✗ 结账
+  expected "¥-18" to be "¥162"
+    at checkout.test.mjs:6
+peek: how it looked, as pictures to read:
+peek:   when it failed: …/failed.png
+peek: looks unlike the last run that passed from 0:07 on, at x 84-96%, y 53-60%:
+peek:   now:         …/differs.png
+peek:   passed then: …/differs-passed.png
+peek: code: …/checkout.test.mjs:6
+peek: more: peek show checkout
+```
+
+它看着截图改代码，不用猜，也不用你截图给它。
+
+## 通过了，它也能看
+
+```sh
+peek show              # 这个项目录过哪些测试
+peek show checkout     # 其中一个：原因、代码和每个关键画面
+```
+
+`peek show checkout` 会把关键画面拼成一张图，Agent 读一张就知道整个过程长什么样。
+
+<Shot src={sheet} alt="结账测试的十二个关键画面拼成一张图，最后一个标着 failed" />
+
+## 请你看看
+
+有些事测试判断不了，比如好不好看。Agent 改完可以请你过目：
+
+```sh
+peek review checkout-phone -m "优惠这样写清楚吗？"
+```
+
+画面带着问题出现在屏幕角落，蓝色边框。点开：
+
+<Shot src={review} alt="Agent 请你看看：右边是它的问题，下面可以写意见，或者点“没问题”" wide />
+
+- **没问题**，直接按 <kbd>⌘⏎</kbd>。
+- **有问题**，在画面上画，或在右边写，再按 <kbd>⌘⏎</kbd>。
+
+Agent 马上收到，接着改。你看多久它等多久；关掉不答，它会知道你没有答复，不会当成同意。
+
+<Aside>Agent 如果跑在沙箱里，读写不了 `~/.peek`，这些命令就用不了。需要在 Agent 的设置里放行这个目录。</Aside>

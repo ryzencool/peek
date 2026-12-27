@@ -1,0 +1,43 @@
+/* Peek: one picture over everything, and nothing around it that is not of use. */
+.tile { position: fixed; left: 0; top: 0; z-index: 10; border-radius: var(--r); cursor: pointer; touch-action: none; will-change: transform, width, height; -webkit-user-select: none; user-select: none; opacity: 0; transition: opacity .5s; }
+.ready .tile { opacity: 1; }
+.tile.docked:not(.is-front) { z-index: 5; touch-action: pan-y; }
+.tile.is-front { z-index: 25; }
+.screen, .face { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; }
+.screen { background: #f7f1e4; box-shadow: 0 0 0 1px rgb(10 30 90 / .14), 0 30px 70px -22px oklch(30% .15 262 / .6), 0 8px 22px -10px oklch(30% .15 262 / .4); }
+.tile .shop { opacity: 0; transition: opacity .3s; }
+.tile .shop.on { opacity: 1; }
+
+/* Its face */
+.face { background: #fff; box-shadow: 0 40px 80px -30px oklch(30% .17 262 / .75), inset 0 0 0 1px rgb(255 255 255 / .8); transition: opacity .4s; }
+.tile:not([data-phase="face"]) .face { opacity: 0; pointer-events: none; }
+.eyes { position: absolute; left: 0; top: 0; display: flex; gap: calc(var(--e, 100px) * .142); margin: calc(var(--e, 100px) * -.113) 0 0 calc(var(--e, 100px) * -.201); }
+.eyes i { width: calc(var(--e, 100px) * .13); height: calc(var(--e, 100px) * .226); border-radius: 1000px; background: #0a2560; animation: blink 4.6s infinite; }
+@keyframes blink { 0%, 11%, 15%, 52%, 56%, 60%, 100% { transform: none; } 13%, 54%, 58% { transform: scaleY(.08); } }
+
+/* How the test goes */
+.tile::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 3px var(--ring, transparent); transition: box-shadow .3s; pointer-events: none; }
+.tile[data-phase="failed"] { --ring: var(--red); }
+.tile[data-phase="asks"] { --ring: var(--blue); }
+.glass, .badge, .caption, .acts button { background: rgb(255 255 255 / .74); -webkit-backdrop-filter: blur(18px) saturate(1.8); backdrop-filter: blur(18px) saturate(1.8); box-shadow: 0 0 0 .5px rgb(10 30 90 / .16), inset 0 1px 0 rgb(255 255 255 / .8), 0 6px 18px -6px rgb(10 30 90 / .35); color: var(--ink); }
+.badge { position: absolute; left: 50%; top: 50%; display: grid; place-items: center; width: 68px; height: 68px; margin: -34px; border-radius: 50%; background: oklch(66% .19 150 / .9); color: #fff; opacity: 0; transform: scale(.3); transition: opacity .2s, transform .45s cubic-bezier(.16, 1, .3, 1); pointer-events: none; }
+.badge svg { width: 38px; }
+.tile[data-phase="passed"] .badge { opacity: 1; transform: none; }
+.small .badge { width: 56px; height: 56px; margin: -28px; }
+.small .badge svg { width: 32px; }
+.caption { position: absolute; left: 50%; bottom: 10px; display: grid; width: max-content; max-width: calc(100% - 20px); padding: 7px 13px 8px; border-radius: 14px; font-size: 13px; line-height: 1.45; opacity: 0; transform: translate(-50%, 12px); transition: opacity .25s, transform .5s cubic-bezier(.16, 1, .3, 1); pointer-events: none; }
+.caption.on { opacity: 1; transform: translate(-50%, 0); }
+.caption b { display: flex; align-items: center; gap: 6px; font-weight: 600; }
+.caption b::before { content: "?"; display: grid; place-items: center; width: 15px; height: 15px; border-radius: 50%; background: var(--ring); color: #fff; font-size: 11px; line-height: 1; }
+[data-phase="failed"] .caption b::before { content: "×"; font-size: 14px; }
+.acts { position: absolute; top: 10px; right: 10px; display: flex; gap: 7px; opacity: 0; transform: scale(.7); transform-origin: 100% 0; transition: opacity .2s, transform .3s cubic-bezier(.16, 1, .3, 1); }
+.tile:not([data-phase="face"]):is(:hover, :focus-within, .held) .acts { opacity: 1; transform: none; }
+.acts button { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; }
+.acts svg { width: 18px; height: 18px; }
+.acts .go, .held .acts .two { display: none; }
+.held .acts .go { display: block; }
+.tile:not([data-phase="running"]) .hold { display: none; }
+.aside .caption, .aside .acts { display: none; }
+.dragged { cursor: grabbing; }
+.dragged .screen { box-shadow: 0 0 0 1px rgb(10 30 90 / .14), 0 50px 90px -20px oklch(30% .15 262 / .7); }
+[data-phase="face"] { cursor: default; pointer-events: none; }
