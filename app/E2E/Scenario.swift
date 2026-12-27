@@ -741,9 +741,28 @@ func history() async {
     (peek.settings.home, peek.settings.command) = (home, URL(filePath: command))
     let skill = home.appending(path: ".claude/skills/peek/SKILL.md")
     peek.settings.teaches = true
-    check("agents have the skill", peek.settings.teaches && peek.settings.trouble == nil && (try? String(contentsOf: skill, encoding: .utf8))?.contains("peek review") == true, peek.settings.trouble ?? "")
+    check("agents have the skill", peek.settings.teaches && peek.settings.trouble == nil && (try? String(contentsOf: skill, encoding: .utf8))?.contains("peek review") == true, peek.settings.trouble?.why ?? "")
     peek.settings.teaches = false
     check("and have it no more", !peek.settings.teaches && !FileManager.default.fileExists(atPath: skill.path))
+    let bin = home.appending(path: "it's a bin"), typed = { peek.settings.shell.there?.deletingLastPathComponent().lastPathComponent }
+    peek.settings.shell.common = bin
+    let before = typed()
+    await peek.settings.setTypes(true)
+    let link = bin.appending(path: "peek").path
+    check("it can be typed", (try? FileManager.default.destinationOfSymbolicLink(atPath: link)) == command && FileManager.default.isExecutableFile(atPath: link) && peek.settings.types && peek.settings.trouble == nil, peek.settings.trouble?.why ?? "")
+    await peek.settings.setTypes(false)
+    check("another peek is left alone", FileManager.default.fileExists(atPath: link))
+    let app = home.appending(path: "Peek.app/Contents/Helpers")
+    try? FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+    try? FileManager.default.copyItem(at: URL(filePath: command), to: app.appending(path: "peek"))
+    peek.settings.command = app.appending(path: "peek")
+    await peek.settings.setTypes(true)
+    await peek.settings.setTypes(false)
+    check("its own goes", !FileManager.default.fileExists(atPath: link) && typed() == before)
+    peek.settings.command = URL(filePath: "/Volumes/Peek/Peek.app/Contents/Helpers/peek")
+    await peek.settings.setTypes(true)
+    check("not from the disk it came on", peek.settings.trouble?.what == text("type-elsewhere") && !FileManager.default.fileExists(atPath: link))
+    peek.settings.trouble = nil
     try? FileManager.default.removeItem(at: home)
 
     peek.windows.openSettings()
@@ -866,6 +885,11 @@ func shots() async {
     peek.windows.openSettings()
     await wait(0.6)
     if let window = NSApp.windows.first(where: { !before.contains($0) && $0.isVisible }) { await picture("settings", window); window.close() }
+    history.remove(history.tests.flatMap(\.runs))
+    peek.windows.open()
+    await wait(0.8)
+    if let window = peek.windows.window { await picture("start", window) }
+    peek.windows.window?.close()
 }
 
 /// Held tests nobody would let go of any more.

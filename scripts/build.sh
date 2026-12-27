@@ -21,7 +21,8 @@ if [ -d app/Resources/AppIcon.icon ]; then
 fi
 
 # The same signature every time: the permission to record the screen stays.
+stamp=${PEEK_TIMESTAMP:---timestamp=none}
 identity=${PEEK_IDENTITY:-$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application[^"]*\)".*/\1/p' | head -1)}
-codesign --force --options runtime --sign "${identity:--}" "$app/Contents/Helpers/peek"
-codesign --force --options runtime --sign "${identity:--}" "$app"
+codesign --force --options runtime "$stamp" --sign "${identity:--}" "$app/Contents/Helpers/peek"
+codesign --force --options runtime "$stamp" --sign "${identity:--}" "$app"
 echo "$app"

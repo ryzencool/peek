@@ -89,7 +89,9 @@ Tests started with `peek`, and devices, need no permission. Watching other apps 
 
 ## Install
 
-Needs macOS 26, Xcode 26 and Rust.
+[Download Peek.dmg](https://github.com/ryzencool/peek/releases/latest/download/Peek.dmg), drag it to Applications, open it, and turn on **Use peek in Terminal**. Needs macOS 26 and Apple silicon.
+
+To build it yourself, with Xcode 26 and Rust:
 
 ```sh
 git clone https://github.com/ryzencool/peek.git && cd peek
@@ -116,6 +118,8 @@ scripts/e2e.sh              # real tests, real pictures and mouse events, in win
 ```
 
 `scripts/e2e.sh` needs the `nsh` command. It takes neither the front, the keyboard nor the mouse, and fails if a window of its own shows even for a moment. `scripts/e2e.sh devices` looks at the devices there are on this Mac right now, without touching them. `scripts/front.sh` does take the front, three times in about ten seconds.
+
+To release: raise the version in `Info.plist` and `Cargo.toml`, write `docs/releases/<version>.md`, push, and run `scripts/release.sh --publish`.
 
 ## License
 

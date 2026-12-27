@@ -354,12 +354,3 @@ function lines() {
 }
 addEventListener("scroll", lines, { passive: true });
 lines();
-
-// ---- Copy
-
-one("[data-copy]").addEventListener("click", async (e) => {
-  const button = e.currentTarget as HTMLElement;
-  await navigator.clipboard.writeText(one(".command code").textContent!);
-  button.textContent = "已复制";
-  setTimeout(() => (button.textContent = "复制"), 1600);
-});

@@ -31,7 +31,6 @@
 "settings" = "設定";
 "settings-menu" = "設定…";
 "search" = "搜尋";
-"no-tests" = "沒有錄製";
 "keep" = "保留";
 "unkeep" = "取消保留";
 "kept" = "已保留";
@@ -103,3 +102,6 @@
 "answer-wrong" = "使用者看過 `%1$@`（%2$@）了，要改的在下面。";
 "teach" = "教 Agent 使用 Peek";
 "teach-failed" = "裝不上 Skill";
+"type" = "在終端機使用 peek";
+"type-failed" = "沒能放進終端機";
+"type-elsewhere" = "先把 Peek 移到「應用程式」";

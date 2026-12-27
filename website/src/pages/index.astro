@@ -4,6 +4,7 @@ import "../styles/home.css";
 const title = "Peek · 看着测试跑，不被它打断";
 const description = "后台跑着的 UI 测试，变成屏幕角落里的一小块实时画面。点一下到眼前，失败停在坏掉的那一刻，圈出来就能发给 Agent。支持 NSH、Electron、Playwright、iOS 模拟器和 Android。macOS，开源。";
 const repo = "https://github.com/ryzencool/peek";
+const dmg = `${repo}/releases/latest/download/Peek.dmg`;
 const works = ["NSH", "Electron", "Playwright", "Puppeteer", "iOS 模拟器", "Android 模拟器", "Android 手机", "Argent", "ego lite"];
 const kinds = [["desk", "Mac App"], ["phone", "iPhone"], ["droid", "Android"], ["web", "网页"]];
 const whens = [
@@ -52,7 +53,7 @@ const tools = [
     <a class="skip" href="#main">跳到内容</a>
     <header>
       <a class="brand" href="/"><img src="/favicon.png" alt="" width="30" height="30" />Peek</a>
-      <nav aria-label="站点"><a href="/docs/">文档</a><a href={repo}>GitHub</a><a class="button small" href="#install">安装</a></nav>
+      <nav aria-label="站点"><a href="/docs/">文档</a><a href={repo}>GitHub</a><a class="button small" href={dmg}>下载</a></nav>
     </header>
 
     <main id="main">
@@ -60,7 +61,7 @@ const tools = [
         <div>
           <h1>测试在跑，<br />你忙你的。</h1>
           <p>Peek 把后台的 UI 测试，变成屏幕角落里的一小块实时画面。</p>
-          <div class="actions"><a class="button" href="#install">安装</a><a class="button soft" href="/docs/">使用文档</a></div>
+          <div class="actions"><a class="button" href={dmg}>下载</a><a class="button soft" href="/docs/">使用文档</a></div>
         </div>
         <div class="slot" data-slot="hero"></div>
       </section>
@@ -172,11 +173,8 @@ const tools = [
       <section class="install" id="install" data-scene="install">
         <div>
           <h2>装一个，<br />看着它。</h2>
-          <div class="command">
-            <pre><code>git clone https://github.com/ryzencool/peek.git{"\n"}cd peek && scripts/install.sh</code></pre>
-            <button type="button" data-copy>复制</button>
-          </div>
-          <p>macOS 26，编译需要 Xcode 26 和 Rust。</p>
+          <a class="button large" href={dmg}>下载</a>
+          <p>macOS 26，Apple 芯片。</p>
           <footer><a href="/docs/">使用文档</a><a href={repo}>GitHub</a><a href="https://app.dinoai.fun/">Dino 的其他应用</a></footer>
         </div>
         <div class="slot" data-slot="install"></div>

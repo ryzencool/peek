@@ -31,7 +31,6 @@
 "settings" = "Settings";
 "settings-menu" = "Settings…";
 "search" = "Search";
-"no-tests" = "No Recordings";
 "keep" = "Keep";
 "unkeep" = "Don’t Keep";
 "kept" = "Kept";
@@ -103,3 +102,6 @@
 "answer-wrong" = "The person looked at `%1$@` (%2$@). This is what they want changed.";
 "teach" = "Teach agents to use Peek";
 "teach-failed" = "The skill can’t be installed";
+"type" = "Use peek in Terminal";
+"type-failed" = "Peek can’t be used in Terminal";
+"type-elsewhere" = "Move Peek to the Applications folder first";

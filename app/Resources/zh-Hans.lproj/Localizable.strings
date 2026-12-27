@@ -31,7 +31,6 @@
 "settings" = "设置";
 "settings-menu" = "设置…";
 "search" = "搜索";
-"no-tests" = "没有录制";
 "keep" = "保留";
 "unkeep" = "取消保留";
 "kept" = "已保留";
@@ -103,3 +102,6 @@
 "answer-wrong" = "用户看过 `%1$@`（%2$@）了，要改的在下面。";
 "teach" = "教 Agent 使用 Peek";
 "teach-failed" = "装不上 Skill";
+"type" = "在终端使用 peek";
+"type-failed" = "没能放进终端";
+"type-elsewhere" = "先把 Peek 移到“应用程序”";

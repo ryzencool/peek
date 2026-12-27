@@ -50,7 +50,7 @@ final class HistoryWindow: NSObject, NSWindowDelegate {
     }
 
     private func make() -> NSWindow {
-        let host = NSHostingController(rootView: HistoryView(model: history) { [weak self] in self?.openSettings() })
+        let host = NSHostingController(rootView: HistoryView(model: history, settings: settings) { [weak self] in self?.openSettings() })
         host.sceneBridgingOptions = .all
         host.sizingOptions = []
         let new = Window(contentRect: NSRect(x: 0, y: 0, width: 1080, height: 720), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)

@@ -26,17 +26,19 @@ import settings from "../../../../assets/docs/settings.png";
 
 ## 更新
 
+重新[下载 Peek.dmg](https://github.com/ryzencool/peek/releases/latest/download/Peek.dmg)，退出 Peek，拖进“应用程序”替换旧的。录像和设置都会保留。
+
+## 从源码安装
+
+需要 Xcode 26 和 [Rust](https://rustup.rs)。
+
 ```sh
-cd peek && git pull && scripts/install.sh
+git clone https://github.com/ryzencool/peek.git && cd peek
+scripts/install.sh
 ```
 
-录像和设置都会保留。
+这样装的 `peek` 命令在 `~/.local/bin`，这个目录要在 PATH 里。更新时 `git pull` 再运行一次。
 
 ## 卸载
 
-```sh
-peek skill --remove
-rm ~/.local/bin/peek
-```
-
-退出 Peek，把“应用程序”里的 Peek 移到废纸篓。录像在 `~/.peek`，不要了一起删掉。
+在设置里关掉**教 Agent 使用 Peek** 和**在终端使用 peek**，退出 Peek，把“应用程序”里的 Peek 移到废纸篓。录像在 `~/.peek`，不要了一起删掉。

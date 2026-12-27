@@ -13,24 +13,15 @@ UI 测试在后台跑的时候，Peek 在屏幕角落给你一小块实时画面
 
 ## 安装
 
-需要 macOS 26、Xcode 26 和 [Rust](https://rustup.rs)。
+<Steps>
 
-```sh
-git clone https://github.com/ryzencool/peek.git && cd peek
-scripts/install.sh
-```
+1. [下载 Peek.dmg](https://github.com/ryzencool/peek/releases/latest/download/Peek.dmg)，把 Peek 拖进“应用程序”，打开它。
 
-它会编译 Peek，装进“应用程序”，并把 `peek` 命令放到 `~/.local/bin`。看看命令在不在：
+2. 打开**在终端使用 peek**。系统可能会要你的密码，因为命令放在 `/usr/local/bin`。
 
-```sh
-peek --help
-```
+</Steps>
 
-提示 `command not found`，说明 `~/.local/bin` 不在 PATH 里，加上再新开一个终端：
-
-```sh
-echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
-```
+需要 macOS 26 和 Apple 芯片。想自己编译，见[从源码安装](/docs/reference/settings/#从源码安装)。
 
 ## 跑第一个测试
 
@@ -52,7 +43,7 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
 
 ## 让 Agent 也会用
 
-打开 Peek 的**设置**，打开**教 Agent 使用 Peek**。Claude Code、Codex 和 Cursor 从下一次对话开始，跑 UI 测试时就会自己加上 `peek`，失败了自己看截图。
+再打开**教 Agent 使用 Peek**，它和上面那个开关在一起，也在**设置**里。Claude Code、Codex 和 Cursor 从下一次对话开始，跑 UI 测试时就会自己加上 `peek`，失败了自己看截图。
 
 ## 接下来
 

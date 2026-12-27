@@ -89,7 +89,9 @@ peek review form -m "间距这样行吗？"      # 请你看看，等你答复
 
 ## 装
 
-需要 macOS 26、Xcode 26 和 Rust。
+[下载 Peek.dmg](https://github.com/ryzencool/peek/releases/latest/download/Peek.dmg)，拖进“应用程序”，打开后打开**在终端使用 peek**。需要 macOS 26 和 Apple 芯片。
+
+自己编译需要 Xcode 26 和 Rust：
 
 ```sh
 git clone https://github.com/ryzencool/peek.git && cd peek
@@ -116,6 +118,8 @@ scripts/e2e.sh              # 真测试、真画面、真鼠标事件，全在�
 ```
 
 `scripts/e2e.sh` 不会占用前台、键盘或鼠标，也不许任何窗口露出来（露一下就算失败），截图在 `build/e2e/`。`scripts/e2e.sh devices` 看一眼本机此刻开着的真设备，只看不碰。`scripts/look.sh` 会在屏幕角落露面几秒，`scripts/front.sh` 会真的把前台切走再切回来三次（约 10 秒），跑之前先问一声。
+
+发布新版：改 `Info.plist` 和 `Cargo.toml` 里的版本号，写 `docs/releases/<版本>.md`，推送后运行 `scripts/release.sh --publish`。
 
 ## 许可
 

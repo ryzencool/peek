@@ -2,6 +2,7 @@ import SwiftUI
 
 struct HistoryView: View {
     @Bindable var model: History
+    let settings: Settings
     let openSettings: () -> Void
     @State private var columns = NavigationSplitViewVisibility.all
 
@@ -14,7 +15,7 @@ struct HistoryView: View {
                     Page(model: model, test: test, replay: replay)
                         .transition(.opacity.combined(with: .scale(scale: 1.02)))
                 } else {
-                    Cards(model: model).transition(.opacity.combined(with: .scale(scale: 0.98)))
+                    Cards(model: model, settings: settings).transition(.opacity.combined(with: .scale(scale: 0.98)))
                 }
             }
             .animation(.snappy(duration: 0.25), value: model.page == nil)
@@ -56,6 +57,7 @@ struct HistoryView: View {
 
 private struct Cards: View {
     @Bindable var model: History
+    let settings: Settings
     @FocusState private var searches: Bool
 
     private static let least = 250.0, between = 22.0, edge = 24.0
@@ -79,7 +81,7 @@ private struct Cards: View {
         }
         .overlay {
             if model.isLoaded, open.isEmpty, others.isEmpty {
-                ContentUnavailableView(text(model.search.isEmpty ? "no-tests" : "no-results"), systemImage: model.search.isEmpty ? "pip" : "magnifyingglass")
+                if model.search.isEmpty { First(settings: settings) } else { ContentUnavailableView(text("no-results"), systemImage: "magnifyingglass") }
             }
         }
         .navigationTitle(model.project ?? text("history"))
@@ -115,6 +117,25 @@ private struct Cards: View {
         }
         Divider()
         Button(text("delete"), systemImage: "trash", role: .destructive) { model.remove(runs) }
+    }
+}
+
+/// Before there is any test: how the first one gets here.
+private struct First: View {
+    let settings: Settings
+
+    var body: some View {
+        VStack(spacing: 30) {
+            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 112, height: 112).accessibilityHidden(true)
+            Text(verbatim: "peek pnpm test").font(.system(size: 30, weight: .semibold, design: .monospaced)).textSelection(.enabled)
+            Form { Works(settings: settings) }
+                .formStyle(.grouped)
+                .scrollDisabled(true)
+                .scrollContentBackground(.hidden)
+                .frame(width: 380)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.bottom, 30)
     }
 }
 

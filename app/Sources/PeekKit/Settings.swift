@@ -28,9 +28,26 @@ final class Settings {
 
     /// The `peek` command, which has the skill in it.
     @ObservationIgnored var command = Bundle.main.bundleURL.appending(path: "Contents/Helpers/peek")
-    @ObservationIgnored var home = URL.homeDirectory
-    /// Why it can't be.
-    var trouble: String?
+    @ObservationIgnored var home = URL.homeDirectory { didSet { shell.home = home } }
+    @ObservationIgnored var shell = Shell()
+    /// What can't be, and why.
+    var trouble: (what: String, why: String)?
+
+    /// `peek` can be typed in a terminal.
+    var types: Bool {
+        access(keyPath: \.types)
+        return shell.there != nil
+    }
+
+    func setTypes(_ on: Bool) async {
+        do { try await on ? shell.put(command) : shell.remove() } catch {
+            trouble = switch error {
+            case .elsewhere: (text("type-elsewhere"), "")
+            case .said(let why): (text("type-failed"), why)
+            }
+        }
+        withMutation(keyPath: \.types) {}
+    }
 
     /// Agents know how to work with Peek: there is a skill for them.
     var teaches: Bool {
@@ -38,7 +55,7 @@ final class Settings {
             access(keyPath: \.teaches)
             return FileManager.default.fileExists(atPath: home.appending(path: ".agents/skills/peek/SKILL.md").path)
         }
-        set { withMutation(keyPath: \.teaches) { trouble = skill(newValue ? "--install" : "--remove") } }
+        set { withMutation(keyPath: \.teaches) { trouble = skill(newValue ? "--install" : "--remove").map { (text("teach-failed"), $0) } } }
     }
 
     /// Where it is, it says what this version does.
