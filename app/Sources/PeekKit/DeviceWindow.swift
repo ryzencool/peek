@@ -64,7 +64,8 @@ final class DeviceWindow {
 
     private final class Panel: FloatingPanel {
         var left: (() -> Void)?
-        override var canBecomeKey: Bool { true }
+        /// Never in Peek's own tests: what the person types would go here.
+        override var canBecomeKey: Bool { !Front.isLeft }
         override func resignKey() {
             super.resignKey()
             left?()

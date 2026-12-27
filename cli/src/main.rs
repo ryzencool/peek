@@ -19,7 +19,9 @@ use std::{
     thread,
 };
 
+mod ask;
 mod hold;
+mod skill;
 mod wire;
 
 const LOADER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/loader.dylib"));
@@ -33,17 +35,23 @@ static STOPPED: AtomicI32 = AtomicI32::new(0);
 
 fn main() -> ExitCode {
     let mut args: Vec<OsString> = env::args_os().skip(1).collect();
-    if args.first().is_some_and(|a| a == "--") {
+    // After `--` it is a command, whatever it is called.
+    let is_command = args.first().is_some_and(|a| a == "--");
+    if is_command {
         args.remove(0);
     }
     if args.first().is_none_or(|a| a == "--help" || a == "-h") {
-        println!("Usage: peek <command>...\n\nRuns the command and shows the apps, devices and pages it tests in Peek, e.g.\n  peek nsh test form.test.tsx --target macos --headless\n  peek argent e2e run checkout\n  peek pnpm playwright test");
+        println!("Usage: peek <command>...\n\nRuns the command and shows the apps, devices and pages it tests in Peek, e.g.\n  peek nsh test form.test.tsx --target macos --headless\n  peek argent e2e run checkout\n  peek pnpm playwright test\n\nFor agents:\n  peek show [<test>]                      how it went, as pictures to read\n  peek review [<test>] [-m <question>]    what the person says of it\n  peek skill [--install | --remove]       how to work with Peek");
         return ExitCode::from(if args.is_empty() { 2 } else { 0 });
     }
     let dir = wire::dir();
     if args[0] == "--drives" {
         drives(&dir, &args[1..]);
         return ExitCode::SUCCESS;
+    }
+    if !is_command && let Some(what @ ("show" | "review" | "skill")) = args[0].to_str() {
+        let rest: Vec<_> = args[1..].iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        return if what == "skill" { skill::main(&dir, &rest) } else { ask::main(&dir, what, &rest) };
     }
     let run = std::process::id();
     let mut command = Command::new(&args[0]);
@@ -79,7 +87,8 @@ fn main() -> ExitCode {
     let folder = env::current_dir().unwrap_or_default();
     let title = title(&args, &folder);
     command.env("PEEK_TITLE", &title);
-    let started = wire::run(run, &title, &folder, device(&args, env::var("ANDROID_SERIAL").ok()).as_deref());
+    let said: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+    let started = wire::run(run, &title, &folder, device(&args, env::var("ANDROID_SERIAL").ok()).as_deref(), &said);
     if wire::tell(&dir, &started).is_err() {
         open_peek(dir.clone(), started);
     }
@@ -92,7 +101,7 @@ fn main() -> ExitCode {
         Ok(child) => child,
         Err(e) => {
             eprintln!("peek: {}: {e}", args[0].to_string_lossy());
-            let _ = wire::tell(&dir, &wire::end(run, 127, None));
+            let _ = wire::tell(&dir, &wire::end(run, 127, None, None));
             return ExitCode::from(127);
         }
     };
@@ -106,17 +115,29 @@ fn main() -> ExitCode {
         let _ = thread.join();
     }
     let code = status.map_or(1, |s| s.code().unwrap_or_else(|| 128 + s.signal().unwrap_or(0)));
-    let why = (code != 0).then(|| why(&written.lock().unwrap())).flatten();
+    let (why, at) = match code {
+        0 => (None, None),
+        _ => {
+            let written = written.lock().unwrap();
+            (why(&written), at(&written))
+        }
+    };
     // Stopped by a person, it has not failed, whatever code it ends with.
     let told = match STOPPED.load(Ordering::Relaxed) {
         0 => code,
         signal => 128 + signal,
     };
-    let _ = wire::tell(&dir, &wire::end(run, told, why.as_deref()));
+    let _ = wire::tell(&dir, &wire::end(run, told, why.as_deref(), at.as_deref()));
     if told != 0 && hold::touched() {
         eprintln!("peek: a person had the app in their hands during this run");
     }
     drop(holds);
+    // Whoever mends it sees at once how it looked.
+    if code != 0 && told <= 128 && let Some(said) = ask::failed(&dir, run) {
+        for line in said.lines() {
+            eprintln!("peek: {line}");
+        }
+    }
     ExitCode::from(code as u8)
 }
 
@@ -193,6 +214,14 @@ fn title(args: &[OsString], folder: &Path) -> String {
         .and_then(|a| a.rsplit('/').next().and_then(|n| n.split(".test.").next()).map(str::to_owned))
         .or_else(|| e2e(&all).map(stem))
         .or_else(|| words().find(|a| a.ends_with(".yaml") || a.ends_with(".yml")).map(|a| stem(a)))
+        // `node look.mjs` is about the script.
+        .or_else(|| {
+            words().skip(1).find_map(|a| {
+                let name = a.rsplit('/').next()?;
+                let (stem, kind) = name.rsplit_once('.')?;
+                (!a.starts_with('-') && !stem.is_empty() && matches!(kind, "js" | "mjs" | "cjs" | "ts" | "mts" | "tsx" | "py" | "rb" | "sh")).then(|| stem.to_owned())
+            })
+        })
         .or_else(|| words().next().and_then(|a| a.rsplit('/').next().map(str::to_owned)))
         .unwrap_or_default();
     if project.is_empty() { what } else { format!("{project} · {what}") }
@@ -267,20 +296,7 @@ fn libraries(dir: &Path) -> io::Result<(PathBuf, PathBuf)> {
 /// listens. The command does not wait for it.
 fn open_peek(dir: PathBuf, started: serde_json::Value) {
     thread::spawn(move || {
-        let opened = Command::new("/usr/bin/open")
-            .args(["-g", "-b", "io.github.ryzencool.peek"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-        if !opened.is_ok_and(|s| s.success()) {
-            return;
-        }
-        for _ in 0..100 {
-            if wire::tell(&dir, &started).is_ok() {
-                return;
-            }
-            thread::sleep(std::time::Duration::from_millis(100));
-        }
+        ask::open(|| wire::tell(&dir, &started).is_ok());
     });
 }
 
@@ -322,6 +338,22 @@ fn why(written: &str) -> Option<String> {
         .or_else(|| lines.iter().find(|l| ["rror:", "expected", "panicked"].iter().any(|w| l.contains(w))))
         .or_else(|| failed.map(|i| &lines[i]))?;
     Some(line.chars().take(240).collect())
+}
+
+/// The line of code a test failed at, as `file:line`: the first one named
+/// under the first test that failed.
+fn at(written: &str) -> Option<String> {
+    const CODE: [&str; 12] = ["tsx", "ts", "mts", "jsx", "js", "mjs", "cjs", "py", "rb", "rs", "swift", "yaml"];
+    let lines: Vec<String> = written.lines().map(plain).collect();
+    let failed = lines.iter().position(|l| l.starts_with(['✗', '✘', '×'])).unwrap_or(0);
+    lines[failed..].iter().filter(|l| !l.contains("node_modules") && !l.contains("node:internal")).find_map(|line| {
+        line.split(|c: char| c.is_whitespace() || "()'\"`,[]".contains(c)).find_map(|word| {
+            let mut parts = word.trim_start_matches("file://").split(':');
+            let (file, number) = (parts.next()?, parts.next()?);
+            let kind = file.rsplit_once('.')?.1;
+            (CODE.contains(&kind) && number.parse::<u32>().is_ok_and(|n| n > 0)).then(|| format!("{file}:{number}"))
+        })
+    })
 }
 
 /// A line without the terminal's colours.
@@ -371,6 +403,7 @@ mod tests {
         let folder = Path::new("/nowhere/counter");
         assert_eq!(title(&args("nsh test tests/form.test.tsx --headless"), folder), "counter · form");
         assert_eq!(title(&args("/bin/nsh test"), folder), "counter · nsh");
+        assert_eq!(title(&args("node --test tools/look.mjs"), folder), "counter · look");
         assert_eq!(title(&args("argent e2e run --json e2e/checkout.yaml"), folder), "counter · checkout");
         assert_eq!(title(&args("maestro test flows/buy.yaml"), folder), "counter · buy");
         assert_eq!(title(&args("npx @swmansion/argent e2e run checkout"), folder), "counter · checkout");
@@ -415,5 +448,10 @@ mod tests {
         let argent = "E2E test \"buy\" on A1\n  ✓  1 launch (2s)\n  ✗  2 tap Buy (5s) — no such element\n  ·  3 tap Pay\n\nFAIL — 1 passed";
         assert_eq!(why(argent).as_deref(), Some("no such element"));
         assert_eq!(why("nothing to say"), None);
+        let nsh = "✗ fails.test.tsx › fails (2.1s)\n    expected false to be true\n    at <anonymous> (fails.test.tsx:7:31)\n    on screen: \"a.b:1\"";
+        assert_eq!(at(nsh).as_deref(), Some("fails.test.tsx:7"));
+        let node = "Error: expected\n    at run (/x/node_modules/a/b.js:3:1)\n    at file:///x/look.mjs:12:9\n    at node:internal/a.js:1:2";
+        assert_eq!(at(node).as_deref(), Some("/x/look.mjs:12"));
+        assert_eq!(at("nothing at 12:30"), None);
     }
 }

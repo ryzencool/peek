@@ -262,8 +262,13 @@ final class TileView: NSView {
 
     // MARK: The mouse
 
+    /// Where Peek's own tests have the mouse: an event made up is placed by
+    /// where the window server has the window, which a busy Mac knows late.
+    static var told: CGPoint?
+
     /// On the screen, also while the window moves under the mouse.
     static func place(_ event: NSEvent) -> CGPoint {
+        if let told { return told }
         guard let at = event.cgEvent?.location, let top = NSScreen.screens.first?.frame.maxY else {
             return event.window?.convertPoint(toScreen: event.locationInWindow) ?? NSEvent.mouseLocation
         }

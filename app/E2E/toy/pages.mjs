@@ -40,7 +40,7 @@ if (browser === '--serve') {
     )
     const stop = code => { child.kill('SIGKILL'); server.kill(); process.exit(code) }
     process.on('SIGTERM', () => stop(0))
-    if (mode === 'broken') setTimeout(() => console.log('Error: expected "Pay"'), 3500)
+    if (mode === 'broken') setTimeout(() => console.log('Error: expected "Pay"\n    at steps (pages.mjs:21:9)'), 3500)
     setTimeout(() => stop(mode === 'broken' ? 1 : 0), mode === 'counts' ? 10000 : 5500)
   })
 }

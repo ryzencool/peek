@@ -1,3 +1,4 @@
+import Accelerate
 import CoreGraphics
 import Foundation
 
@@ -22,23 +23,29 @@ nonisolated struct Look: Sendable, Equatable {
         let long = Double(max(image.width, image.height))
         let width = like?.width ?? max(Int((Double(image.width) / long * Double(Self.side)).rounded()), 1)
         let height = like?.height ?? max(Int((Double(image.height) / long * Double(Self.side)).rounded()), 1)
-        var pixels = [UInt8](repeating: 0, count: width * height * 4)
-        let drawn = pixels.withUnsafeMutableBytes { room in
-            guard let context = CGContext(
-                data: room.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
-            else { return false }
-            context.interpolationQuality = .high
-            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-            return true
+        // Core Graphics makes a picture so much smaller by leaving pixels
+        // out, others for each way it was read: vImage takes all of them.
+        guard var whole = try? vImage_Buffer(cgImage: image, format: Self.format) else { return nil }
+        defer { whole.free() }
+        guard var small = try? vImage_Buffer(width: width, height: height, bitsPerPixel: 32) else { return nil }
+        defer { small.free() }
+        guard vImageScale_ARGB8888(&whole, &small, nil, vImage_Flags(kvImageHighQualityResampling)) == kvImageNoError else { return nil }
+        var cells: [UInt8] = []
+        cells.reserveCapacity(width * height * 3)
+        for y in 0..<height {
+            let row = small.data.advanced(by: y * small.rowBytes).assumingMemoryBound(to: UInt8.self)
+            for x in 0..<width { cells.append(contentsOf: [row[x * 4], row[x * 4 + 1], row[x * 4 + 2]]) }
         }
-        guard drawn else { return nil }
-        self.init(width: width, height: height, cells: pixels.indices.filter { $0 % 4 != 3 }.map { pixels[$0] })
+        self.init(width: width, height: height, cells: cells)
     }
+
+    private nonisolated(unsafe) static let format = vImage_CGImageFormat(
+        bitsPerComponent: 8, bitsPerPixel: 32, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue))!
 
     /// Cells that are not alike. `top`: rows left out, where a phone has its
     /// clock.
-    func changed(from other: Look, top: Int = 0, most: Int = .max) -> [Int] {
+    func changed(from other: Look, top: Int = 0) -> [Int] {
         guard width == other.width, height == other.height else { return Array(0..<width * height) }
         var found: [Int] = []
         cells.withUnsafeBufferPointer { a in
@@ -47,12 +54,45 @@ nonisolated struct Look: Sendable, Equatable {
                     let c = i * 3
                     if abs(Int(a[c]) - Int(b[c])) > 20 || abs(Int(a[c + 1]) - Int(b[c + 1])) > 20 || abs(Int(a[c + 2]) - Int(b[c + 2])) > 20 {
                         found.append(i)
-                        if found.count >= most { return }
                     }
                 }
             }
         }
         return found
+    }
+
+    /// How much is not alike, `most` at the most: many are asked of many.
+    func distance(from other: Look, top: Int = 0, most: Int = .max) -> Int {
+        guard width == other.width, height == other.height else { return most }
+        var found = 0
+        cells.withUnsafeBytes { a in
+            other.cells.withUnsafeBytes { b in
+                var i = top * width * 3
+                let ones = SIMD32<UInt8>(repeating: 1), none = SIMD32<UInt8>(repeating: 0), near = SIMD32<UInt8>(repeating: 20)
+                while i + 32 <= a.count, found < most {
+                    let x = a.loadUnaligned(fromByteOffset: i, as: SIMD32<UInt8>.self), y = b.loadUnaligned(fromByteOffset: i, as: SIMD32<UInt8>.self)
+                    let apart = pointwiseMax(x, y) &- pointwiseMin(x, y)
+                    found += Int(none.replacing(with: ones, where: apart .> near).wrappedSum())
+                    i += 32
+                }
+                while i < a.count, found < most {
+                    if abs(Int(a[i]) - Int(b[i])) > 20 { found += 1 }
+                    i += 1
+                }
+            }
+        }
+        return found
+    }
+
+    func isLike(_ other: Look, top: Int) -> Bool { distance(from: other, top: top, most: 1) == 0 }
+
+    /// One colour from edge to edge.
+    var isBlank: Bool {
+        (0..<3).allSatisfy { c in
+            var low = UInt8.max, high = UInt8.min
+            for i in stride(from: c, to: cells.count, by: 3) { (low, high) = (min(low, cells[i]), max(high, cells[i])) }
+            return high < low || high - low <= 6
+        }
     }
 
     /// Those cells as places on the picture, from 0 to 1, y down: ones that
@@ -99,7 +139,7 @@ nonisolated struct Comparison: Sendable {
         // In the order they came, each still picture finds its own.
         var at = 0, met: [(Int, Int)] = [], odd: [Int] = []
         for i in now.indices where now[i].lasted >= Self.still || i == now.count - 1 {
-            if let j = (at..<then.count).first(where: { now[i].look.changed(from: then[$0], top: top, most: 1).isEmpty }) {
+            if let j = (at..<then.count).first(where: { now[i].look.isLike(then[$0], top: top) }) {
                 met.append((i, j))
                 at = j
             } else {
@@ -123,12 +163,11 @@ nonisolated struct Comparison: Sendable {
         for i in odd {
             let from = met.last { $0.0 < i }?.1 ?? 0, to = met.first { $0.0 > i }?.1 ?? then.count - 1
             // Its own was most likely another than the last one found.
-            beside[i] = (min(from + (met.isEmpty ? 0 : 1), to)...max(from, to)).min {
-                now[i].look.changed(from: then[$0], top: top).count < now[i].look.changed(from: then[$1], top: top).count
-            } ?? from
+            beside[i] = (min(from + (met.isEmpty ? 0 : 1), to)...max(from, to)).map { ($0, now[i].look.distance(from: then[$0], top: top)) }
+                .min { $0.1 < $1.1 }?.0 ?? from
         }
         // It looks as it should as far as it came, and came no further.
-        if odd.isEmpty, failed, let next = (at..<then.count).first(where: { !then[$0].changed(from: then[at], top: top, most: 1).isEmpty }) {
+        if odd.isEmpty, failed, let next = (at..<then.count).first(where: { !then[$0].isLike(then[at], top: top) }) {
             beside[now.count - 1] = next
             odd = [now.count - 1]
         }
@@ -136,24 +175,20 @@ nonisolated struct Comparison: Sendable {
         differences = odd
     }
 
-    /// Two clips, all their pictures looked at.
-    @concurrent static func of(_ now: Clip, _ then: Clip, isPhone: Bool, failed: Bool) async -> (Comparison, now: [Look], then: [Look])? {
-        guard let first = now.frames.first.flatMap({ Look(Clip.image(now.files[$0.picture], side: 384)) }) else { return nil }
-        let size = (first.width, first.height)
-        let looks = { (clip: Clip) -> [Look] in
-            let empty = Look(width: size.0, height: size.1, cells: [UInt8](repeating: 0, count: size.0 * size.1 * 3))
-            let files = clip.frames.map { clip.files[$0.picture] }
-            return [Look](unsafeUninitializedCapacity: files.count) { room, count in
-                let out = Out(room)
-                DispatchQueue.concurrentPerform(iterations: files.count) { i in
-                    out.put(Look(Clip.image(files[i], side: 384), like: size) ?? empty, at: i)
-                }
-                count = files.count
-            }
+    /// Every frame of a clip looked at; `like`: as another clip's.
+    @concurrent static func looks(_ clip: Clip, like other: Look? = nil) async -> [Look] {
+        guard let first = other ?? clip.frames.first.flatMap({ Look(clip.reel.image($0.picture, side: 384)) }) else { return [] }
+        let size = (first.width, first.height), pictures = clip.frames.map(\.picture)
+        let empty = Look(width: size.0, height: size.1, cells: [UInt8](repeating: 0, count: size.0 * size.1 * 3))
+        return [Look](unsafeUninitializedCapacity: pictures.count) { room, count in
+            let out = Out(room)
+            clip.reel.each(pictures, side: 384) { i, image in out.put(Look(image, like: size) ?? empty, at: i) }
+            count = pictures.count
         }
-        let a = looks(now), b = looks(then)
-        let top = isPhone ? size.1 / 18 : 0
-        return (Comparison(Array(zip(a, now.frames.map(\.lasted))), b, top: top, failed: failed), a, b)
+    }
+
+    @concurrent static func of(_ now: Clip, _ looks: [Look], _ then: [Look], top: Int, failed: Bool) async -> Comparison {
+        Comparison(Array(zip(looks, now.frames.map(\.lasted))), then, top: top, failed: failed)
     }
 
     private struct Out: @unchecked Sendable {

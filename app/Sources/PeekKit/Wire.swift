@@ -4,16 +4,18 @@ import Foundation
 /// message a datagram (`cli/src/wire.rs`, `cli/agent/helper.m`).
 nonisolated enum Message: Equatable, Sendable {
     /// `device` is the one it names, or empty for one it does not.
-    case run(Int32, title: String, folder: String, device: String? = nil)
+    case run(Int32, title: String, folder: String, device: String? = nil, args: [String]? = nil)
     /// It turned out to drive that device.
     case drives(Int32, device: String)
-    case end(Int32, code: Int32, why: String?)
+    /// `at`: the line of the test, `file:line`.
+    case end(Int32, code: Int32, why: String?, at: String? = nil)
     case app(run: Int32, pid: Int32, title: String, front: Bool, Scene)
     /// Its windows changed.
     case scene(pid: Int32, Scene)
     /// Its window is about to go; how it looked is in that file.
     case last(pid: Int32, file: String)
     case front(pid: Int32, Bool)
+    case ask(Ask)
 
     init?(_ data: Data) {
         guard let m = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
@@ -22,13 +24,13 @@ nonisolated enum Message: Equatable, Sendable {
         switch m["kind"] as? String {
         case "run":
             guard let run = number("run") else { return nil }
-            self = .run(run, title: title, folder: m["folder"] as? String ?? "", device: m["device"] as? String)
+            self = .run(run, title: title, folder: m["folder"] as? String ?? "", device: m["device"] as? String, args: m["args"] as? [String])
         case "drives":
             guard let run = number("run"), let device = m["device"] as? String else { return nil }
             self = .drives(run, device: device)
         case "end":
             guard let run = number("run"), let code = number("code") else { return nil }
-            self = .end(run, code: code, why: m["why"] as? String)
+            self = .end(run, code: code, why: m["why"] as? String, at: m["at"] as? String)
         case "app":
             guard let pid = number("pid"), let scene = Scene(m["scene"]) else { return nil }
             self = .app(run: number("run") ?? 0, pid: pid, title: title, front: m["front"] as? Bool ?? false, scene)
@@ -41,6 +43,9 @@ nonisolated enum Message: Equatable, Sendable {
         case "front":
             guard let pid = number("pid") else { return nil }
             self = .front(pid: pid, m["front"] as? Bool ?? false)
+        case "ask":
+            guard let from = number("from"), let what = (m["what"] as? String).flatMap(Ask.What.init) else { return nil }
+            self = .ask(Ask(from: from, what: what, name: m["name"] as? String, folder: m["folder"] as? String ?? "", question: m["question"] as? String))
         default: return nil
         }
     }
@@ -151,6 +156,18 @@ final class Wire {
     func holds(_ run: Int32) -> Bool { FileManager.default.fileExists(atPath: socket(of: run).path) }
 
     func tell(run: Int32, _ order: String) -> Bool { send(order, to: socket(of: run)) }
+
+    private func answer(of from: Int32, _ kind: String) -> URL { folder.appending(path: "asks/\(from).\(kind)") }
+
+    /// What a command waits for: longer than a message may be.
+    func answer(_ from: Int32, _ words: String) {
+        guard FileManager.default.fileExists(atPath: answer(of: from, "sock").path) else { return }
+        try? words.write(to: answer(of: from, "txt"), atomically: true, encoding: .utf8)
+        _ = send("ready", to: answer(of: from, "sock"))
+    }
+
+    /// One that was stopped leaves them.
+    func forget(_ from: Int32) { for kind in ["sock", "txt"] { unlink(answer(of: from, kind).path) } }
 
     private func send(_ text: String, to file: URL) -> Bool {
         let socket = Self.open()

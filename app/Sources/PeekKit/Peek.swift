@@ -44,26 +44,30 @@ public final class Peek: NSObject, NSApplicationDelegate {
     private var recordings: [Int32: Recording] = [:]
     /// The record of the run each picture is of, once that is over.
     private var done: [Int: (run: Int32, record: Record)] = [:]
-    let replays = ReplayWindow()
+    private(set) lazy var history = History(records, films: clips)
+    private(set) lazy var windows = HistoryWindow(history, settings, stage)
     private let begun = Date.now
-    private let defaults: UserDefaults
-    var isRecording: Bool {
-        get { defaults.object(forKey: "records") as? Bool ?? true }
-        set { defaults.set(newValue, forKey: "records") }
-    }
+    let settings: Settings
     private(set) lazy var holds = Holds(
         runners: { [weak self] in self?.runners($0) ?? [] }, tell: { [wire] in wire.tell(run: $0, $1) })
 
     init(wire: Wire = Wire(), tools: [DeviceTool] = Peek.allTools, defaults: UserDefaults = .standard) {
         self.wire = wire
         self.tools = tools
-        self.defaults = defaults
+        settings = Settings(defaults)
         records = Records(folder: wire.folder.appending(path: "records"))
         stage = Stage(defaults: defaults)
         super.init()
+        settings.changed = { [weak self] in self?.tidy() }
         holds.changed = { [weak self] run, on in self?.recordings[run]?.hold(on) }
+        history.turned = { [weak self] in if self?.history.reviews.isEmpty == false { self?.refresh() } }
+        history.answered = { [weak self] review, words in
+            guard let self else { return }
+            self.answer(review.from, words)
+            if let id = self.sessions.all.first(where: { $0.run == review.from })?.id { self.sessions.close(id) }
+            self.refresh()
+        }
         stage.hold = { [weak self] in self?.hold($0) }
-        stage.replay = { [weak self] in self?.replay($0) }
         stage.come = { [weak self] in self?.pressed($0) }
         stage.choose = { [weak self] id in
             self?.sessions.choose(id)
@@ -86,6 +90,7 @@ public final class Peek: NSObject, NSApplicationDelegate {
     public func applicationDidFinishLaunching(_ notification: Notification) {
         guard start() else { return NSApp.terminate(nil) }
         _ = status
+        openIfActive()
         shortcut = Shortcut { [weak self] in
             guard let self, let id = self.sessions.main?.id else { return }
             self.pressed(id)
@@ -97,6 +102,19 @@ public final class Peek: NSObject, NSApplicationDelegate {
             self.watch(pid, title)
         }
         allowCursors()
+        settings.updateSkill()
+    }
+
+    /// Opened by a person, not by the command, which leaves it behind.
+    public func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        openIfActive()
+        return false
+    }
+
+    private func openIfActive() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            if NSApp.isActive, let self, !self.windows.isOpen { self.windows.open() }
+        }
     }
 
     public func applicationWillTerminate(_ notification: Notification) {
@@ -108,6 +126,7 @@ public final class Peek: NSObject, NSApplicationDelegate {
     func start() -> Bool {
         guard wire.listen({ [weak self] in self?.hear($0) }) else { return false }
         wire.greet()
+        records.empty()
         tidy()
         Task { [weak self] in
             while let self {
@@ -131,13 +150,14 @@ public final class Peek: NSObject, NSApplicationDelegate {
     func hear(_ message: Message) {
         heard?(message)
         var device: String?
-        if case .end(let run, let code, let why) = message {
+        if case .ask(let ask) = message { return answer(ask) }
+        if case .end(let run, let code, let why, let at) = message {
             device = sessions.all.first { $0.run == run }?.device
-            finish(run, code, why)
+            finish(run, code, why, at)
         }
         sessions.hear(message)
         switch message {
-        case .run(let run, _, _, _):
+        case .run(let run, _, _, _, _):
             holds.begin(run)
             expectEnd(of: run)
         case .app(let run, let pid, _, _, let scene):
@@ -151,6 +171,7 @@ public final class Peek: NSObject, NSApplicationDelegate {
         case .front(let pid, let front):
             if front { arrived(pid) } else { left(pid) }
         case .drives: seeDevices()
+        case .ask: return
         case .end:
             if let device { uses.end(device, at: .now) }
         }
@@ -221,8 +242,69 @@ public final class Peek: NSObject, NSApplicationDelegate {
         if let session = sessions[id], session.phase == .running, let device = session.device { uses.close(device) }
         // Nobody would see that it waits.
         if let run = sessions[id]?.run, holds.held.contains(run) { holds.go(run) }
+        if let session = sessions[id], session.asks { answer(session.run, String(format: text("answer-none"), record(id)?.about.name ?? session.title)) }
         sessions.close(id)
         refresh()
+    }
+
+    // MARK: Asked by agents
+
+    /// Runs whose record is being finished, and those that wait for it.
+    private var finishing: Set<Int32> = [], waiting: Set<Int32> = []
+    /// The pictures of recordings the person is asked to look at.
+    private var asked: [Int: CGImage] = [:]
+
+    private func answer(_ ask: Ask) {
+        let from = ask.from
+        if ask.what == .failed {
+            if finishing.contains(from) { waiting.insert(from) } else { report(from, done.values.first { $0.run == from }?.record) }
+            return
+        }
+        // Said again now and then, for a Peek that has just come.
+        guard !sessions.all.contains(where: { $0.run == from }), waiting.insert(from).inserted else { return }
+        expectEnd(of: from)
+        Task {
+            // The run it is about may be over only just now.
+            for _ in 0..<60 where !finishing.isEmpty { try? await Task.sleep(for: .milliseconds(50)) }
+            let all = await History.all(records)
+            waiting.remove(from)
+            guard ask.what == .review || ask.name != nil else { return wire.answer(from, Report.list(all, in: ask.folder)) }
+            guard let record = Report.pick(all, ask.name, in: ask.folder) else {
+                return wire.answer(from, "!no recording of \(ask.name.map { "a test called `\($0)`" } ?? "a test in this project"); `peek show` lists what there is")
+            }
+            guard ask.what == .review else {
+                let report = await Report.of(record, beside: records.passed(before: record), films: clips)
+                let runs = all.filter { $0.about.key == record.about.key }
+                return wire.answer(from, await Task.detached { report?.whole(runs) }.value ?? "!its pictures can't be read")
+            }
+            review(from, record, ask.question)
+        }
+    }
+
+    private func report(_ run: Int32, _ record: Record?) {
+        guard let record else { return wire.answer(run, "") }
+        let films = clips, other = records.passed(before: record)
+        Task {
+            let report = await Report.of(record, beside: other, films: films)
+            wire.answer(run, await Task.detached { report?.failed() }.value ?? "")
+        }
+    }
+
+    /// In the corner, until the person has looked at it.
+    private func review(_ from: Int32, _ record: Record, _ question: String?) {
+        guard kill(from, 0) == 0, let id = sessions.ask(from, record.about.title, question) else { return }
+        done[id] = (from, record)
+        let clip = Clip(record)
+        asked[id] = clip.frames.indices.last.flatMap { clip.image($0) }
+        history.reviews.append(Review(from: from, record: record.id, question: question))
+        refresh()
+        // Now that it has a picture.
+        refresh()
+    }
+
+    private func answer(_ from: Int32, _ words: String) {
+        wire.answer(from, words)
+        history.reviews.removeAll { $0.from == from }
     }
 
     /// Which tool each device is shown by.
@@ -298,7 +380,7 @@ public final class Peek: NSObject, NSApplicationDelegate {
                 holds.forget(session.run)
                 continue
             }
-            if session.source != nil, isRecording, recordings[session.run] == nil { recordings[session.run] = Recording(records, session) }
+            if session.source != nil, settings.records, recordings[session.run] == nil { recordings[session.run] = Recording(records, session) }
             if let recording = recordings[session.run], let pid = session.pid, session.helped, recording.told.insert(pid).inserted {
                 wire.tell(pid, .film(recording.record.folder.path))
             }
@@ -309,46 +391,56 @@ public final class Peek: NSObject, NSApplicationDelegate {
         for session in sessions.all {
             guard let model = stage[session.id]?.model else { continue }
             let held = holds.held.contains(session.run), touched = holds.touched.contains(session.run)
-            let replays = done[session.id]?.run == session.run && session.run != 0
             if model.held != held { model.held = held }
             if model.touched != touched { model.touched = touched }
-            if model.replays != replays { model.replays = replays }
         }
     }
 
-    private func finish(_ run: Int32, _ code: Int32, _ why: String?) {
+    private func finish(_ run: Int32, _ code: Int32, _ why: String?, _ at: String?) {
         guard let recording = recordings.removeValue(forKey: run) else { return }
         // Stopped, it says nothing of the test.
         guard code <= 128 else { return recording.drop() }
         let id = sessions.all.first { $0.run == run }?.id
-        recording.finish(passed: code == 0, why: why, touched: holds.touched.contains(run)) { [weak self] record in
+        finishing.insert(run)
+        recording.finish(passed: code == 0, why: why, at: at, touched: holds.touched.contains(run)) { [weak self] record in
             guard let self else { return }
-            guard !record.pictures().isEmpty else { return self.records.remove(record) }
+            self.finishing.remove(run)
+            let isEmpty = Reel.files(record.folder).isEmpty
+            if self.waiting.remove(run) != nil { self.report(run, isEmpty ? nil : record) }
+            guard !isEmpty else { return self.records.remove(record) }
             if let id, self.sessions[id]?.run == run { self.done[id] = (run, record) }
             self.tidy()
+            if self.windows.isOpen { self.history.load() }
             self.refresh()
         }
     }
 
-    private func tidy() {
-        Task.detached(priority: .utility) { [records, clips, begun] in
-            records.tidy(begun: begun)
+    private var tidying: Task<Void, Never>?
+
+    /// One after the other.
+    func tidy() {
+        tidying = Task.detached(priority: .utility) { [records, clips, begun, limits = settings.limits, last = tidying] in
+            await last?.value
+            await records.tidy(begun: begun, limits: limits)
             for file in (try? FileManager.default.contentsOfDirectory(at: clips, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] {
                 let made = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
                 if let made, made.timeIntervalSinceNow < -7 * 86400 { try? FileManager.default.removeItem(at: file) }
             }
+            await self.tidied()
         }
+    }
+
+    private func tidied() {
+        if windows.isOpen { history.load() }
     }
 
     /// Videos made of records, for as long as they may be pasted.
     private var clips: URL { wire.folder.appending(path: "clips") }
 
-    func replay(_ id: Int) {
-        if let record = done[id]?.record { replay(record) }
-    }
-
-    func replay(_ record: Record) {
-        replays.open(record, passed: records.passed(before: record), films: clips, on: stage.current?.panel.screen)
+    /// What a run that is over looked like.
+    func record(_ id: Int) -> Record? {
+        guard let session = sessions[id], session.phase != .running, let over = done[id], over.run == session.run else { return nil }
+        return over.record
     }
 
     private func expectEnd(of pid: Int32) {
@@ -362,6 +454,9 @@ public final class Peek: NSObject, NSApplicationDelegate {
                     self?.scenes[pid] = nil
                     self?.holds.forget(pid)
                     self?.sessions.ended(pid)
+                    self?.waiting.remove(pid)
+                    self?.history.reviews.removeAll { $0.from == pid }
+                    self?.wire.forget(pid)
                     self?.recordings.removeValue(forKey: pid)?.drop()
                     self?.refresh()
                 }
@@ -375,12 +470,18 @@ public final class Peek: NSObject, NSApplicationDelegate {
 
     func refresh() {
         for id in done.keys where sessions[id] == nil { done[id] = nil }
+        for id in asked.keys where sessions[id] == nil { asked[id] = nil }
         let all = sessions.all
-        let shown = isHidden ? [] : all.filter { $0.source != nil || stage[$0.id]?.hasPicture == true }
+        let shown = isHidden ? [] : all.filter { session in
+            // In the window it is looked at already.
+            if session.asks { return record(session.id)?.id != history.run?.id }
+            return session.source != nil || stage[session.id]?.hasPicture == true
+        }
         stage.show(shown.map(\.id), main: shown.contains { $0.id == sessions.main?.id } ? sessions.main?.id : shown.first?.id)
         for session in shown {
             guard let tile = stage[session.id] else { continue }
             let model = tile.model
+            if session.asks, !tile.hasPicture, let image = asked[session.id] { tile.show(.still(image)) }
             if model.title != session.title { model.title = session.title }
             if model.phase != session.phase { model.phase = session.phase }
             let comes = session.phase == .running && canCome(session)
@@ -507,8 +608,9 @@ public final class Peek: NSObject, NSApplicationDelegate {
         guard let session = sessions[id], let tile = stage[id] else { return }
         if tile.model.face == .permission { return requestPermission() }
         guard session.phase == .running else {
-            // Over: a click puts it away.
-            return close(id)
+            // Over: how it came to that.
+            if let record = record(id) { windows.open(record) }
+            return session.asks ? refresh() : close(id)
         }
         if session.isYours, let device = session.device, let tool = tool(of: device) { return tools[tool].open(device) }
         if session.front || tile.model.front { back(id) } else { front(id) }
@@ -521,7 +623,7 @@ public final class Peek: NSObject, NSApplicationDelegate {
         if let other = sessions.all.first(where: { $0.front && $0.id != id }) { back(other.id) }
         guard let pid = session.pid else { return take(id, tile) }
         let now = Front.now
-        if let now, now != pid, now != getpid() { before = now }
+        if let now, now != pid, now != getpid() || windows.isOpen { before = now }
         let from = tile.rect.rect
         let order = { [weak self] in
             guard let self else { return }
@@ -661,7 +763,7 @@ public final class Peek: NSObject, NSApplicationDelegate {
     @objc private func activated(_ note: Notification) {
         guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
         let pid = app.processIdentifier
-        guard pid != getpid() else { return }
+        guard pid != getpid() || windows.isOpen else { return }
         if let session = sessions.all.first(where: { $0.pid == pid }) {
             active = pid
             if !session.helped, !session.front { hear(.front(pid: pid, true)) }

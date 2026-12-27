@@ -1,4 +1,4 @@
-import CoreGraphics
+import AppKit
 import Foundation
 import Testing
 
@@ -536,9 +536,11 @@ extension Sessions {
         // A phone's clock is another each time.
         #expect(Comparison([stays(look(0, clock: 255))], [look(0)], top: 2, failed: false).differences.isEmpty)
         #expect(Comparison([], then, failed: true).differences.isEmpty)
+        #expect(look(1).isLike(look(1), top: 0) && !look(1).isLike(look(2), top: 0) && look(1).distance(from: look(2)) == look(1).changed(from: look(2)).count)
+        #expect(look(0, clock: 255).isLike(look(0), top: 2) && !look(0, clock: 255).isLike(look(0), top: 0))
     }
 
-    @Test func onlyTheLastRunsAreKept() throws {
+    @Test func onlyTheLastRunsAreKept() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "peek-records-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
         let records = Records(folder: folder), now = Date.now, ms = now.timeIntervalSince1970 * 1000
@@ -551,9 +553,156 @@ extension Sessions {
         _ = add(50, true); let first = add(40, true); _ = add(35, false); let second = add(30, true, touched: true)
         let last = add(20, false), live = add(1, nil)
         _ = add(100, nil); _ = add(20 * 86400, true, key: "old")
-        records.tidy(begun: now - 10, now: now)
+        await records.tidy(begun: now - 10, limits: .init(runs: 2), now: now)
         #expect(records.all().map(\.about.start) == [last, second, first].map(\.about.start))
         #expect(FileManager.default.fileExists(atPath: live.folder.path), "one that runs")
         #expect(records.passed(before: last)?.about.start == first.about.start, "not one the person had a hand in")
+    }
+
+    /// Pictures of a word that moves, some taller, in a run's folder.
+    func record(_ records: Records, _ key: String, start: Double, count: Int, passed: Bool = true) throws -> Record {
+        var about = Record.About(title: "toy · \(key)", key: key, start: start)
+        about.end = start + Double(count) * 200
+        about.passed = passed
+        let record = try #require(records.begin(about, run: 1))
+        for i in 0..<count {
+            let size = CGSize(width: 300, height: i % 7 == 3 ? 500 : 201)
+            let context = try #require(CGContext(
+                data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+            context.setFillColor(CGColor(srgbRed: 0.9, green: 0.9, blue: 1, alpha: 1))
+            context.fill(CGRect(origin: .zero, size: size))
+            context.setFillColor(CGColor(srgbRed: 0.2, green: 0.2, blue: 0.3, alpha: 1))
+            context.fill(CGRect(x: Double(i * 5 % 250), y: 40, width: 40, height: 40))
+            let rep = NSBitmapImageRep(cgImage: try #require(context.makeImage()))
+            try rep.representation(using: .jpeg, properties: [.compressionFactor: 0.9])?
+                .write(to: record.folder.appending(path: "\(Int(start) + i * 200).jpg"))
+        }
+        return record
+    }
+
+    @Test func picturesAreTheSameFromTheVideo() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "peek-reel-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let one = try record(Records(folder: folder), "a", start: Recording.now - 60000, count: 70)
+        let open = Reel(one.folder), pictures = open.times.indices.map { open.image($0) }, was = one.bytes
+        try await Reel.wind(one.folder)
+        #expect(Reel.files(one.folder).isEmpty && one.bytes < was / 4)
+        let reel = Reel(one.folder)
+        #expect(reel.times == open.times)
+        for i in [0, 1, 3, 40, 69, 69, 31, 30, 10] {
+            for image in [reel.image(i), open.image(i)] {
+                let now = try #require(image), then = try #require(pictures[i])
+                #expect(now.width == then.width && now.height == then.height)
+                #expect(try #require(Look(now)).changed(from: try #require(Look(then))).isEmpty, "\(i)")
+            }
+        }
+        #expect(Reel.cover(one.folder)?.height == 201)
+        try await Reel.wind(one.folder)
+        #expect(Reel(one.folder).times.count == 70, "once is enough")
+    }
+
+    @Test func whatIsKeptStaysAndWhatIsRemovedComesBack() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "peek-kept-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let records = Records(folder: folder), now = Recording.now
+        let old = try record(records, "a", start: now - 40 * 86_400_000, count: 1), other = try record(records, "b", start: now - 39 * 86_400_000, count: 1)
+        let new = try record(records, "a", start: now, count: 1)
+        records.change(old) { $0.kept = true }
+        await records.tidy(begun: .now)
+        #expect(records.all().map(\.id) == [new.id, old.id] && !FileManager.default.fileExists(atPath: other.folder.path))
+        await records.tidy(begun: .now, limits: .init(bytes: 0))
+        #expect(records.all().map(\.id) == [old.id])
+        let moved = records.putAway([old])
+        #expect(records.all().isEmpty)
+        await records.tidy(begun: .now)
+        records.bringBack(moved)
+        #expect(records.all().first?.about.isKept == true)
+        #expect(old.about.project == "toy" && old.about.name == "a")
+    }
+
+    @Test func keyPicturesAreWhereSomethingChanged() {
+        let frame = { (n: Int, lasted: Double) in (look: self.look(n), lasted: lasted) }
+        let blank = (look: Look(width: 20, height: 40, cells: [UInt8](repeating: 255, count: 2400)), lasted: 1.0)
+        #expect(Moments.pick([blank, frame(1, 1), frame(2, 0.05), frame(3, 0.5), frame(3, 2), frame(4, 0.1)]) == [1, 3, 5])
+        #expect(Moments.pick([frame(1, 1), frame(1, 1)]) == [1], "one, and that how it ended")
+        #expect(Moments.pick([blank]) == [0] && Moments.pick([]).isEmpty)
+        let many = Moments.pick((0..<200).map { frame($0 % 2, 3) })
+        #expect(many.count == 24 && many.first == 0 && many.last == 199 && many == many.sorted())
+    }
+
+    @Test func whatIsDrawnIsAsLargeOnAnyPicture() {
+        let words = Drawing(shape: .words(CGPoint(x: 0.95, y: 0.98), "too far to the right, and down"))
+        for size in [CGSize(width: 900, height: 600), CGSize(width: 370, height: 800)] {
+            let r = words.bounds(size)
+            #expect(CGRect(origin: .zero, size: size).contains(r), "\(r) of \(size)")
+        }
+        let size = CGSize(width: 400, height: 200), box = Drawing(shape: .box(CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5)))
+        #expect(box.isAt(CGPoint(x: 100, y: 100), size) && !box.isAt(CGPoint(x: 200, y: 100), size), "by its edge")
+        #expect(box.moved(0.1, 0).bounds(size).minX == 140)
+        #expect(clock(5.6) == "0:06" && clock(61) == "1:01" && clock(3661) == "1:01:01")
+        var about = Record.About(title: "a", key: "a", start: 1000)
+        (about.end, about.holds) = (11000, [3000...7000])
+        #expect(about.lasted == 6 && about.passed(at: 5000) == 2)
+    }
+
+    @Test func theTestAnAgentMeans() {
+        let one = { (title: String, start: Double, copy: String?, passed: Bool) -> Record in
+            var about = Record.About(title: title, key: title + (copy ?? ""), start: start)
+            (about.passed, about.repo) = (passed, Repo(name: String(title.prefix { $0 != " " }), copy: copy))
+            return Record(folder: URL(filePath: "/x/\(start)"), about: about)
+        }
+        let here = URL(filePath: #filePath).deletingLastPathComponent().path, repo = Repo.of(here)!
+        let all = [one("shop · form", 5, nil, true), one("\(repo.name) · form", 4, "elsewhere", false), one("\(repo.name) · form", 3, repo.copy, true), one("\(repo.name) · find", 2, repo.copy, false)]
+        #expect(Report.pick(all, "FORM", in: here)?.about.start == 3, "of this checkout")
+        #expect(Report.pick(all, nil, in: here)?.about.start == 3)
+        #expect(Report.pick(all, "fin", in: here)?.about.start == 2, "a part of its name")
+        #expect(Report.pick([all[0]], "form", in: here)?.about.start == 5 && Report.pick([all[0]], nil, in: here) == nil)
+        let list = Report.list(all, in: here).split(separator: "\n")
+        #expect(list.count == 3 && list[0].hasPrefix("failed") && list[0].contains("[elsewhere]") && list[2].hasPrefix("passed"))
+        #expect(Report.list(all, in: "/nowhere").hasPrefix("!"))
+        #expect(Message(Data(#"{"kind":"ask","from":7,"what":"review","name":"form","folder":"/x","question":"ok?"}"#.utf8))
+            == .ask(Ask(from: 7, what: .review, name: "form", folder: "/x", question: "ok?")))
+    }
+
+    @Test func whyInFewWords() {
+        words = Bundle(path: URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../Resources/en.lproj").path) ?? .main
+        defer { words = .main }
+        #expect(Reason.short("`text:2/3` showing never happened in 5000 ms; on screen: [\"Mac\"]") == "text:2/3 never appeared")
+        #expect(Reason.short("id:tsx-panel (true) never happened: [\"a\",\"b\"]") == "id:tsx-panel never appeared")
+        #expect(Reason.short("no pressable view matches `id:pane-1`; on screen: [\"Mac\"]") == "id:pane-1 not found")
+        #expect(Reason.short("`text:web` matches 2 pressable views: say which (`text:web >> nth=0`)") == "text:web matches 2")
+        #expect(Reason.short("expected 0 to be 1") == "Expected 1, got 0")
+        #expect(Reason.short("not a function") == "not a function")
+    }
+
+    @Test func copiesOfAProjectAreOneProject() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "peek-repo-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let files = FileManager.default
+        try files.createDirectory(at: folder.appending(path: "shop/.git/worktrees/x"), withIntermediateDirectories: true)
+        try files.createDirectory(at: folder.appending(path: "shop-fix/desktop"), withIntermediateDirectories: true)
+        try "gitdir: \(folder.path)/shop/.git/worktrees/x\n".write(to: folder.appending(path: "shop-fix/.git"), atomically: true, encoding: .utf8)
+        #expect(Repo.of(folder.appending(path: "shop").path) == Repo(name: "shop"))
+        #expect(Repo.of(folder.appending(path: "shop-fix/desktop").path) == Repo(name: "shop", copy: "shop-fix"))
+
+        // The line it failed at.
+        try "a\n  await press('Pay')\n".write(to: folder.appending(path: "shop-fix/desktop/buy.test.ts"), atomically: true, encoding: .utf8)
+        var about = Record.About(title: "shop-fix · buy", key: folder.path + "/shop-fix/desktop\nshop-fix · buy", start: 0)
+        about.at = "buy.test.ts:2"
+        #expect(Line(about)?.text == "await press('Pay')")
+        about.at = "buy.test.ts:9"
+        #expect(Line(about) == nil)
+
+        // Failed in one copy, and passed in another since: nothing to do.
+        let records = Records(folder: folder.appending(path: "records"))
+        for (copy, start, passed) in [("shop-fix/desktop", 1000.0, false), ("shop", 2000, true)] {
+            var about = Record.About(title: "\(copy) · buy", key: folder.path + "/\(copy)\n· buy", start: start)
+            about.passed = passed
+            _ = records.begin(about, run: 1)
+        }
+        let history = History(records, films: folder)
+        history.reload()
+        #expect(history.projects == [.init(id: "shop", open: 0)] && history.tests.count == 2)
     }
 }

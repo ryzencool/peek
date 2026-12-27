@@ -25,20 +25,17 @@ final class TileModel {
     var held = false
     /// It waits for the person, where that has it.
     var isYours = false
-    /// Whether there is something to watch again.
-    var replays = false
     /// The person had it in their hands: why it failed may be that.
     var touched = false
 
     /// The round buttons, from the outer one in.
-    enum Act { case close, front, hold, replay }
+    enum Act { case close, front, hold }
     var acts: [Act] {
         let runs = phase == .running
-        return [.close] + (face == .picture ? (comes ? [.front] : []) + (holds && runs ? [.hold] : []) + (replays && !runs ? [.replay] : []) : [])
+        return [.close] + (face == .picture ? (comes ? [.front] : []) + (holds && runs ? [.hold] : []) : [])
     }
 
     @ObservationIgnored var hold: () -> Void = {}
-    @ObservationIgnored var replay: () -> Void = {}
     @ObservationIgnored var close: () -> Void = {}
     @ObservationIgnored var come: () -> Void = {}
 }
@@ -116,7 +113,6 @@ struct Chrome: View {
         case .close: close
         case .front: RoundButton(symbol: "pip.exit", size: Self.button, label: text("front"), action: model.come)
         case .hold: hold
-        case .replay: RoundButton(symbol: "play.rectangle", size: Self.button, label: text("replay"), action: model.replay)
         }
     }
 
@@ -135,6 +131,8 @@ struct Chrome: View {
             RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
                 .strokeBorder(model.touched ? .orange : .red, lineWidth: 2.5)
                 .transition(.opacity)
+        } else if case .asks = model.phase {
+            RoundedRectangle(cornerRadius: Self.radius, style: .continuous).strokeBorder(Color.accentColor, lineWidth: 2.5).transition(.opacity)
         }
     }
 
@@ -160,13 +158,20 @@ struct Chrome: View {
             .accessibilityLabel(label)
     }
 
+    /// Why it failed, or what an agent asks.
+    private var says: (String?, String, Color, String)? {
+        switch model.phase {
+        case .failed(let why): model.touched ? (why, "hand.raised.circle.fill", .orange, "touched") : (why, "xmark.circle.fill", .red, "failed")
+        case .asks(let question): (question, "questionmark.circle.fill", .accentColor, "asks")
+        default: nil
+        }
+    }
+
     @ViewBuilder private var caption: some View {
-        if case .failed(let why) = model.phase {
+        if let (why, symbol, color, label) = says {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
-                    Image(systemName: model.touched ? "hand.raised.circle.fill" : "xmark.circle.fill")
-                        .foregroundStyle(.white, model.touched ? .orange : .red)
-                        .accessibilityLabel(text(model.touched ? "touched" : "failed"))
+                    Image(systemName: symbol).foregroundStyle(.white, color).accessibilityLabel(text(label))
                     Text(model.title).fontWeight(.semibold).lineLimit(1).truncationMode(.middle)
                 }
                 if let why {
@@ -242,6 +247,7 @@ struct Chrome: View {
         case .running: nil
         case .passed: .green
         case .failed: model.touched ? .orange : .red
+        case .asks: .accentColor
         }
     }
 

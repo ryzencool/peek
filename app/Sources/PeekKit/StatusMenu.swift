@@ -1,5 +1,4 @@
 import AppKit
-import ServiceManagement
 
 /// Peek in the menu bar.
 final class StatusMenu: NSObject, NSMenuDelegate {
@@ -19,12 +18,13 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     func update() {
         let all = peek.sessions.all
         let failed = all.contains { if case .failed = $0.phase { true } else { false } }
-        let now = failed ? "failed" : all.contains { $0.phase == .running } ? "running" : "idle"
+        let asks = all.contains(where: \.asks)
+        let now = asks ? "asks" : failed ? "failed" : all.contains { $0.phase == .running } ? "running" : "idle"
         guard now != shows else { return }
         shows = now
         let image = NSImage(systemSymbolName: now == "idle" ? "pip" : "pip.fill", accessibilityDescription: "Peek")
-        item.button?.image = failed
-            ? image?.withSymbolConfiguration(.init(paletteColors: [.systemRed, .labelColor])) : image
+        item.button?.image = asks || failed
+            ? image?.withSymbolConfiguration(.init(paletteColors: [asks ? .controlAccentColor : .systemRed, .labelColor])) : image
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -57,23 +57,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         }
         apps.submenu = list
         menu.addItem(apps)
-        let last = peek.records.all().prefix(12)
-        if !last.isEmpty {
-            let recent = NSMenuItem(title: text("recent"), action: nil, keyEquivalent: "")
-            let list = NSMenu()
-            for record in last {
-                add(list, record.about.title) { [peek] in peek.replay(record) }.image = Self.image(record.about.passed == true ? .passed : .failed(nil))
-            }
-            recent.submenu = list
-            menu.addItem(recent)
-        }
         menu.addItem(.separator())
-        add(menu, text("record")) { [peek] in peek.isRecording.toggle() }.state = peek.isRecording ? .on : .off
-        let login = add(menu, text("login")) {
-            let service = SMAppService.mainApp
-            try? service.status == .enabled ? service.unregister() : service.register()
-        }
-        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        add(menu, text("history")) { [peek] in peek.windows.open() }
+        add(menu, text("settings-menu")) { [peek] in peek.windows.openSettings() }
+        menu.addItem(.separator())
         let quit = add(menu, text("quit")) { NSApp.terminate(nil) }
         quit.keyEquivalent = "q"
     }
@@ -87,7 +74,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             shortcut(add(menu, text(session.front ? "back" : "front")) { [peek] in peek.pressed(id) })
         }
         if tile.model.acts.contains(.hold) { add(menu, text(tile.model.held ? "go" : "hold")) { [peek] in peek.hold(id) } }
-        if tile.model.acts.contains(.replay) { add(menu, text("replay")) { [peek] in peek.replay(id) } }
+        if peek.record(id) != nil { add(menu, text("replay")) { [peek] in peek.pressed(id) } }
         if menu.numberOfItems > 0 { menu.addItem(.separator()) }
         for (name, size) in [("small", 200.0), ("medium", Layout.size), ("large", 400.0)] {
             let item = add(menu, text(name)) { [peek] in peek.stage.setSize(size) }
@@ -120,19 +107,22 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             case .running: (front ? "pip.exit" : "circle.fill", .systemBlue)
             case .passed: ("checkmark.circle.fill", .systemGreen)
             case .failed: ("xmark.circle.fill", .systemRed)
+            case .asks: ("questionmark.circle.fill", .controlAccentColor)
             }
         return NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(paletteColors: name.contains("mark") ? [.white, color] : [color]))
+            .withSymbolConfiguration(.init(paletteColors: name.contains("mark.") ? [.white, color] : [color]))
     }
 }
 
 /// What an item does; it keeps it.
-private final class Action: NSObject {
+final class Action: NSObject, NSMenuItemValidation {
     private let run: () -> Void
+    private let can: () -> Bool
 
-    init(_ run: @escaping () -> Void) {
-        self.run = run
+    init(_ run: @escaping () -> Void, can: @escaping () -> Bool = { true }) {
+        (self.run, self.can) = (run, can)
     }
 
     @objc func act() { run() }
+    func validateMenuItem(_ item: NSMenuItem) -> Bool { can() }
 }

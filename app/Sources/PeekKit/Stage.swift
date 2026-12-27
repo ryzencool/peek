@@ -13,7 +13,6 @@ final class Stage: NSObject {
     var choose: ((Int) -> Void)?
     var close: ((Int) -> Void)?
     var hold: ((Int) -> Void)?
-    var replay: ((Int) -> Void)?
     var hovered: ((Int, Bool) -> Void)?
     var menu: ((Int) -> NSMenu)?
     /// The stage is still, and everything in its place.
@@ -69,7 +68,6 @@ final class Stage: NSObject {
             tile.model.close = { [weak self] in self?.close?(id) }
             tile.model.come = { [weak self] in self?.come?(id) }
             tile.model.hold = { [weak self] in self?.hold?(id) }
-            tile.model.replay = { [weak self] in self?.replay?(id) }
             tiles.append(tile)
         }
         self.main = main

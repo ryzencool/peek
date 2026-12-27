@@ -33,6 +33,8 @@ static BOOL gFront;
 // Peek's own tests: only told. The windows stay where they are, below the
 // desktop, and nothing comes over what the person works in.
 static BOOL gStay;
+// And as if the display slept.
+static BOOL gBlind;
 static NSApplicationActivationPolicy gPolicy;
 static int gSocket = -1;
 
@@ -263,6 +265,81 @@ static void keep_pictures(void) {
     dispatch_resume(timer);
 }
 
+// While the display sleeps or is locked, the window server's pictures of
+// windows have nothing in them: one colour, or none.
+static BOOL is_empty(CGImageRef picture) {
+    enum { side = 48 };
+    static const size_t row = side * 4;
+    uint8_t pixels[side * side * 4] = {0};
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef context = CGBitmapContextCreate(pixels, side, side, 8, row, space, (uint32_t)kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(space);
+    if (!context) return NO;
+    CGContextDrawImage(context, CGRectMake(0, 0, side, side), picture);
+    CGContextRelease(context);
+    const uint8_t *middle = pixels + (side / 2 * side + side / 2) * 4;
+    for (int i = 0; i < side * side; i++) {
+        const uint8_t *p = pixels + i * 4;
+        // The window's round corners.
+        if (p[3] < 250 && middle[3] >= 250) continue;
+        for (int c = 0; c < 4; c++) if (abs(p[c] - middle[c]) > 6) return NO;
+    }
+    return YES;
+}
+
+// On the screen a layer with one of these cuts the group it is in; drawn
+// in process it erases all that was drawn before it.
+static void leave_out(CALayer *layer, NSMutableArray<CALayer *> *out) {
+    static NSSet *cutting;
+    if (!cutting) cutting = [NSSet setWithObjects:@"destIn", @"sourceIn", @"sourceOut", @"destAtop", @"copy", @"clear", nil];
+    for (CALayer *l in layer.sublayers) {
+        if (l.hidden) continue;
+        if ([(id)l.compositingFilter isKindOfClass:NSString.class] && [cutting containsObject:(id)l.compositingFilter]) [out addObject:l];
+        else leave_out(l, out);
+    }
+}
+
+// The last one drawn here: as it closes, a window may be empty already.
+static CGImageRef gDrawing;
+
+// The same picture, drawn here: without glass, blur and what other processes
+// draw, but with all else. On the main thread, as it is the app's layers.
+static CGImageRef drawn(NSRect r) {
+    CGFloat scale = 2;
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef context = CGBitmapContextCreate(NULL, (size_t)(r.size.width * scale), (size_t)(r.size.height * scale), 8, 0, space,
+                                                 (uint32_t)kCGImageAlphaPremultipliedFirst | (uint32_t)kCGBitmapByteOrder32Little);
+    CGColorSpaceRelease(space);
+    if (!context) return NULL;
+    CGContextScaleCTM(context, scale, scale);
+    [CATransaction begin];
+    CATransaction.disableActions = YES;
+    for (NSWindow *w in windows().reverseObjectEnumerator) {
+        if (w.alphaValue <= 0 || !NSIntersectsRect(w.frame, r)) continue;
+        CALayer *layer = w.contentView.superview.layer ?: w.contentView.layer;
+        if (!layer) continue;
+        [layer layoutIfNeeded];
+        NSMutableArray<CALayer *> *out = [NSMutableArray array];
+        leave_out(layer, out);
+        for (CALayer *l in out) l.hidden = YES;
+        CGContextSaveGState(context);
+        CGContextTranslateCTM(context, w.frame.origin.x - r.origin.x, w.frame.origin.y - r.origin.y);
+        CGContextSetAlpha(context, w.alphaValue);
+        [layer renderInContext:context];
+        CGContextRestoreGState(context);
+        for (CALayer *l in out) l.hidden = NO;
+    }
+    [CATransaction commit];
+    CGImageRef picture = CGBitmapContextCreateImage(context);
+    CGContextRelease(context);
+    if (picture && is_empty(picture)) { CGImageRelease(picture); picture = NULL; }
+    if (picture) {
+        if (gDrawing) CGImageRelease(gDrawing);
+        gDrawing = picture;
+    }
+    return picture;
+}
+
 // A few pictures a second, of all its windows, for as long as they change:
 // each a file, named by when it was. Taken and written beside the app's own
 // work.
@@ -271,6 +348,9 @@ static void film(NSString *folder) {
     static dispatch_source_t timer;
     static dispatch_queue_t queue;
     static BOOL gBusy;
+    // The window server has none: until when they are drawn here, and when
+    // the next one may be, for the app has its own work to do there.
+    static CFTimeInterval gDrawn, gNext;
     gFolder = [folder copy];
     if (timer) return;
     queue = dispatch_queue_create("peek.film", dispatch_queue_attr_make_with_qos_class(NULL, QOS_CLASS_UTILITY, 0));
@@ -281,20 +361,11 @@ static void film(NSString *folder) {
     dispatch_source_set_event_handler(timer, ^{
         NSWindow *main = gMain;
         if (gBusy || !main || !image) return;
-        gBusy = YES;
         NSRect r = main.frame;
-        CGRect on_screen = CGRectMake(r.origin.x, NSMaxY(NSScreen.screens.firstObject.frame) - NSMaxY(r), r.size.width, r.size.height);
-        uint32_t number = (uint32_t)main.windowNumber;
-        CFMutableArrayRef list = CFArrayCreateMutable(NULL, 0, NULL);
-        for (NSWindow *w in windows())
-            if (NSIntersectsRect(w.frame, r)) CFArrayAppendValue(list, (void *)(uintptr_t)w.windowNumber);
         NSString *into = gFolder;
-        dispatch_async(queue, ^{
+        void (^keep)(CGImageRef) = ^(CGImageRef now) {
             static CFDataRef gLast;
-            CGImageRef now = electron ? picture_of_electron(number)
-                : image(on_screen, list, kCGWindowImageBoundsIgnoreFraming | kCGWindowImageBestResolution);
-            CFRelease(list);
-            CFDataRef bytes = now ? CGDataProviderCopyData(CGImageGetDataProvider(now)) : NULL;
+            CFDataRef bytes = CGDataProviderCopyData(CGImageGetDataProvider(now));
             if (bytes && !(gLast && CFEqual(bytes, gLast))) {
                 long long ms = (long long)(NSDate.date.timeIntervalSince1970 * 1000);
                 NSString *part = [into stringByAppendingFormat:@"/%lld.part", ms];
@@ -304,8 +375,45 @@ static void film(NSString *folder) {
                 gLast = (CFDataRef)CFRetain(bytes);
             }
             if (bytes) CFRelease(bytes);
-            if (now) CGImageRelease(now);
-            dispatch_async(dispatch_get_main_queue(), ^{ gBusy = NO; });
+        };
+        gBusy = YES;
+        // The window server's has nothing in it: drawn here, unless there is
+        // nothing to see in the app either.
+        void (^draw)(CGImageRef) = ^(CGImageRef server) {
+            CFTimeInterval begun = CACurrentMediaTime();
+            CGImageRef now = drawn(r);
+            CFTimeInterval took = CACurrentMediaTime() - begun;
+            gNext = begun + MAX(took * 10, 0.15);
+            if (now && server) gDrawn = begun + 5;
+            now = CGImageRetain(now ?: server);
+            dispatch_async(queue, ^{
+                if (now) keep(now);
+                CGImageRelease(now);
+                dispatch_async(dispatch_get_main_queue(), ^{ gBusy = NO; });
+            });
+        };
+        CFTimeInterval begun = CACurrentMediaTime();
+        if (begun < gDrawn) {
+            if (begun < gNext) gBusy = NO;
+            else draw(NULL);
+            return;
+        }
+        CGRect on_screen = CGRectMake(r.origin.x, NSMaxY(NSScreen.screens.firstObject.frame) - NSMaxY(r), r.size.width, r.size.height);
+        uint32_t number = (uint32_t)main.windowNumber;
+        CFMutableArrayRef list = CFArrayCreateMutable(NULL, 0, NULL);
+        for (NSWindow *w in windows())
+            if (NSIntersectsRect(w.frame, r)) CFArrayAppendValue(list, (void *)(uintptr_t)w.windowNumber);
+        dispatch_async(queue, ^{
+            CGImageRef now = electron ? picture_of_electron(number)
+                : image(on_screen, list, kCGWindowImageBoundsIgnoreFraming | kCGWindowImageBestResolution);
+            CFRelease(list);
+            BOOL empty = now && !electron && (gBlind || is_empty(now));
+            if (now && !empty) keep(now);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (empty) draw(now);
+                else gBusy = NO;
+                CGImageRelease(now);
+            });
         });
     });
     dispatch_resume(timer);
@@ -319,6 +427,10 @@ static void leave(NSWindow *window) {
     gMain = nil;
     CGImageRef last = gKept ?: picture_of(window);
     gKept = NULL;
+    if (gDrawing && (gBlind || !last || is_empty(last))) {
+        if (last) CGImageRelease(last);
+        last = CGImageRetain(gDrawing);
+    }
     if (!last) return;
     char path[PATH_MAX], name[32];
     snprintf(name, sizeof name, "apps/%d.tiff", getpid());
@@ -345,6 +457,7 @@ static void watch(void) {
 
 __attribute__((constructor)) static void start(void) {
     gStay = getenv("PEEK_NO_ACTIVATE") != NULL;
+    gBlind = getenv("PEEK_BLIND") != NULL;
     for (int i = 0; i < kPlacings; i++) gOriginal[i] = method_getImplementation(placing(i));
     // What the app starts itself is its own business.
     unsetenv("PEEK_HELPER");

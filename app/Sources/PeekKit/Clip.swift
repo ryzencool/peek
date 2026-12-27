@@ -13,7 +13,7 @@ nonisolated struct Clip: Sendable {
         let lasted: Double
     }
 
-    let files: [URL]
+    let reel: Reel
     let frames: [Frame]
     var length: Double { frames.last.map { $0.start + $0.shown } ?? 0 }
 
@@ -23,9 +23,8 @@ nonisolated struct Clip: Sendable {
     static let end = 1.6
 
     init(_ record: Record) {
-        let all = record.pictures()
-        files = all.map(\.file)
-        frames = Self.cut(all.map(\.at), end: record.about.end ?? all.last?.at ?? 0, holds: record.about.holds)
+        reel = Reel(record.folder)
+        frames = Self.cut(reel.times, end: record.about.end ?? reel.times.last ?? 0, holds: record.about.holds)
     }
 
     /// Times in milliseconds; a clip's in seconds.
@@ -46,73 +45,36 @@ nonisolated struct Clip: Sendable {
     /// The frame shown at that time.
     func frame(at time: Double) -> Int { max((frames.firstIndex { $0.start > time } ?? frames.count) - 1, 0) }
 
-    static func image(_ file: URL, side: Int? = nil) -> CGImage? {
-        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil) else { return nil }
-        guard let side else {
-            return CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
-        }
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, [
-            kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: side,
-            kCGImageSourceShouldCacheImmediately: true,
-        ] as CFDictionary)
-    }
+    /// The picture of that frame.
+    func image(_ frame: Int, side: Int? = nil) -> CGImage? { reel.image(frames[frame].picture, side: side) }
 
     // MARK: As a film
 
     /// Writes it as a video any page plays.
     @concurrent func write(to file: URL) async throws {
-        guard let first = frames.first.flatMap({ Self.image(files[$0.picture]) }) else { throw CocoaError(.fileReadNoSuchFile) }
+        // One that reads by itself.
+        let reel = Reel(reel.folder)
+        guard let first = frames.first.flatMap({ reel.image($0.picture) }) else { throw CocoaError(.fileReadNoSuchFile) }
         // The coder takes even sides only.
         let width = first.width / 2 * 2, height = first.height / 2 * 2
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? FileManager.default.removeItem(at: file)
-        let writer = try AVAssetWriter(outputURL: file, fileType: .mp4)
-        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+        let film = try Movie(file, width: width, height: height, settings: [
             AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
             AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 2_500_000, AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel],
         ])
-        let to = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-            kCVPixelBufferWidthKey as String: width, kCVPixelBufferHeightKey as String: height,
-        ])
-        writer.add(input)
-        guard writer.startWriting() else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
-        writer.startSession(atSourceTime: .zero)
-        let time = { (t: Double) in CMTime(seconds: t, preferredTimescale: 600) }
         for frame in frames {
-            guard let image = Self.image(files[frame.picture]), let pool = to.pixelBufferPool else { continue }
-            var made: CVPixelBuffer?
-            CVPixelBufferPoolCreatePixelBuffer(nil, pool, &made)
-            guard let buffer = made else { continue }
-            Self.draw(image, in: buffer, width, height)
-            while !input.isReadyForMoreMediaData {
-                guard writer.status == .writing else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
-                try await Task.sleep(for: .milliseconds(5))
-            }
-            to.append(buffer, withPresentationTime: time(frame.start))
+            guard let image = reel.image(frame.picture) else { continue }
+            try await film.add(image, at: frame.start, in: Self.fit(image, width, height))
         }
-        input.markAsFinished()
-        writer.endSession(atSourceTime: time(length))
-        await writer.finishWriting()
-        if writer.status != .completed { throw writer.error ?? CocoaError(.fileWriteUnknown) }
+        try await film.end(at: length)
     }
 
     /// One of another shape, a turned phone's, is fitted in.
-    private static func draw(_ image: CGImage, in buffer: CVPixelBuffer, _ width: Int, _ height: Int) {
-        CVPixelBufferLockBaseAddress(buffer, [])
-        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
-        guard let context = CGContext(
-            data: CVPixelBufferGetBaseAddress(buffer), width: width, height: height, bitsPerComponent: 8,
-            bytesPerRow: CVPixelBufferGetBytesPerRow(buffer), space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
-        else { return }
-        context.setFillColor(.black)
-        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+    private static func fit(_ image: CGImage, _ width: Int, _ height: Int) -> CGRect {
         let w = Double(image.width), h = Double(image.height)
         let scale = abs(w / h - Double(width) / Double(height)) < 0.02
             ? max(Double(width) / w, Double(height) / h) : min(Double(width) / w, Double(height) / h)
-        context.interpolationQuality = .high
-        context.draw(image, in: CGRect(
-            x: (Double(width) - w * scale) / 2, y: (Double(height) - h * scale) / 2, width: w * scale, height: h * scale))
+        return CGRect(x: (Double(width) - w * scale) / 2, y: (Double(height) - h * scale) / 2, width: w * scale, height: h * scale)
     }
 }

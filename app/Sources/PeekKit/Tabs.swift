@@ -5,6 +5,7 @@ struct Tab: Identifiable, Equatable {
     let id: Int
     var title: String
     var phase: Session.Phase
+    var asks: Bool { if case .asks = phase { true } else { false } }
 
     /// What the tabs are called: the test alone, with its project where two
     /// would be called the same.
@@ -199,7 +200,7 @@ struct TabsView: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(tab.title)
-        .accessibilityValue(tab.phase == .running ? "" : text(tab.phase == .passed ? "passed" : "failed"))
+        .accessibilityValue(tab.phase == .running ? "" : text(tab.phase == .passed ? "passed" : tab.asks ? "asks" : "failed"))
         .accessibilityAddTraits(model.selected == tab.id ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { model.choose(tab.id) }
         .accessibilityAction(named: text("close")) { model.close(tab.id) }
@@ -212,6 +213,8 @@ struct TabsView: View {
         case .passed:
             Image(systemName: "checkmark.circle.fill").font(.system(size: 11)).foregroundStyle(.white, .green)
                 .transition(.scale(scale: 0.3).combined(with: .opacity))
+        case .asks:
+            Image(systemName: "questionmark.circle.fill").font(.system(size: 11)).foregroundStyle(.white, Color.accentColor)
         case .failed:
             Image(systemName: "xmark.circle.fill").font(.system(size: 11)).foregroundStyle(.white, .red)
                 .transition(.scale(scale: 0.3).combined(with: .opacity))

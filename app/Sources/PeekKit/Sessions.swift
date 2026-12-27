@@ -12,6 +12,8 @@ nonisolated struct Session: Identifiable, Equatable {
     enum Phase: Equatable {
         case running, passed
         case failed(String?)
+        /// Over, and an agent asks the person to look at it.
+        case asks(String?)
     }
 
     let id: Int
@@ -26,6 +28,9 @@ nonisolated struct Session: Identifiable, Equatable {
     /// The device its command names, before that is seen; empty when it
     /// drives one without saying which.
     var wants: String?
+    /// Where its command was given, and what it was, to give it again.
+    var folder: String?
+    var args: [String]?
     /// What else it has open at once: shown when this one goes.
     var others: [Other] = []
 
@@ -40,6 +45,7 @@ nonisolated struct Session: Identifiable, Equatable {
     /// It waits for the person, who has it in hand elsewhere.
     var isYours = false
 
+    var asks: Bool { if case .asks = phase { true } else { false } }
     var pid: Int32? { if case .app(let pid) = source { pid } else { nil } }
     var device: String? { source?.device }
 }
@@ -83,12 +89,12 @@ nonisolated struct Sessions {
     mutating func hear(_ message: Message) {
         defer { settle() }
         switch message {
-        case .run(let run, let title, let folder, let device):
-            start(key: folder + "\n" + title, title: title, run: run, wants: device)
+        case .run(let run, let title, let folder, let device, let args):
+            start(key: folder + "\n" + title, title: title, run: run, wants: device, folder: folder, args: args)
         case .drives(let run, let device):
             // The first says it: a test may ask others for one thing or another.
             change({ $0.run == run && $0.source == nil }) { if $0.wants.flatMap(UUID.init) == nil { $0.wants = device } }
-        case .end(let run, let code, let why):
+        case .end(let run, let code, let why, _):
             closed.remove(run)
             // Stopped, not over.
             if code > 128 { all.removeAll { $0.run == run } }
@@ -107,7 +113,7 @@ nonisolated struct Sessions {
             change({ $0.pid == pid }) { $0.front = front }
         case .front(let pid, let front):
             change({ $0.pid == pid }) { $0.front = front }
-        case .scene, .last: break
+        case .scene, .last, .ask: break
         }
     }
 
@@ -162,7 +168,7 @@ nonisolated struct Sessions {
                 let taken = all[run]
                 all[own] = Session(
                     id: all[own].id, key: taken.key, title: taken.title, run: taken.run,
-                    source: source, wants: taken.wants, front: all[own].front)
+                    source: source, wants: taken.wants, folder: taken.folder, args: taken.args, front: all[own].front)
                 all.remove(at: run)
             } else if let run {
                 all[run].source = source
@@ -206,7 +212,7 @@ nonisolated struct Sessions {
     /// A process ended: a run without a word of how, or an app.
     mutating func ended(_ process: Int32) {
         defer { settle() }
-        all.removeAll { $0.run == process && $0.phase == .running || $0.run == 0 && $0.pid == process }
+        all.removeAll { $0.run == process && ($0.phase == .running || $0.asks) || $0.run == 0 && $0.pid == process }
         change({ _ in true }) { session in
             session.others.removeAll { $0.source == .app(process) }
             if session.pid == process { Self.leave(&session) }
@@ -214,12 +220,21 @@ nonisolated struct Sessions {
         closed.remove(process)
     }
 
-    private mutating func start(key: String, title: String, run: Int32, wants: String? = nil) {
+    /// An agent, of a run that is over. Nil: it has asked already.
+    mutating func ask(_ from: Int32, _ title: String, _ question: String?) -> Int? {
+        guard !all.contains(where: { $0.run == from }) else { return nil }
+        defer { settle() }
+        start(key: "ask\n\(from)", title: title, run: from)
+        all[all.count - 1].phase = .asks(question)
+        return all[all.count - 1].id
+    }
+
+    private mutating func start(key: String, title: String, run: Int32, wants: String? = nil, folder: String? = nil, args: [String]? = nil) {
         // In place of the last run of the same, once that is over.
         if let at = all.firstIndex(where: { $0.key == key && $0.phase != .running }) {
-            all[at] = Session(id: all[at].id, key: key, title: title, run: run, wants: wants)
+            all[at] = Session(id: all[at].id, key: key, title: title, run: run, wants: wants, folder: folder, args: args)
         } else {
-            all.append(Session(id: next, key: key, title: title, run: run, wants: wants))
+            all.append(Session(id: next, key: key, title: title, run: run, wants: wants, folder: folder, args: args))
             next += 1
         }
     }

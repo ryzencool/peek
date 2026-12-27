@@ -44,12 +44,12 @@ typealias TakeWindow = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmana
 let takeWindow = unsafeBitCast(dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage"), to: TakeWindow.self)
 
 /// What the window server draws for a panel, also while the screen is locked.
-func image(_ panel: NSPanel) -> CGImage? {
+func image(_ panel: NSWindow) -> CGImage? {
     takeWindow(.null, 8, UInt32(panel.windowNumber), 1 << 3 | 1)?.takeRetainedValue()
 }
 
 /// The same with the layers of the tested app in it.
-func recorded(_ panel: NSPanel) async -> CGImage? {
+func recorded(_ panel: NSWindow) async -> CGImage? {
     guard let content = await Mirror.content(),
         let window = content.windows.first(where: { $0.windowID == CGWindowID(panel.windowNumber) })
     else { return nil }
@@ -79,21 +79,26 @@ func screen(_ name: String, _ rect: CGRect) async {
         .write(to: pictures.appending(path: name + ".png"))
 }
 
-func picture(_ name: String, _ panel: NSPanel) async {
+func save(_ image: CGImage, _ name: String) {
+    try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: pictures.appending(path: name + ".png"))
+}
+
+func picture(_ name: String, _ panel: NSWindow) async {
     // Several scenarios at once make the system's recorder slow to answer,
     // which would hold up the test.
     let live = ProcessInfo.processInfo.environment["PEEK_LIVE"] != nil
     guard let image = live ? await recorded(panel) ?? image(panel) : image(panel) else { return check("picture of \(name)", false) }
-    let file = pictures.appending(path: name + ".png")
-    try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: file)
+    save(image, name)
 }
 
 /// A mouse event on a tile, `at` from its middle or at a corner.
-func send(_ kind: NSEvent.EventType, _ panel: NSPanel, _ point: CGPoint, flags: NSEvent.ModifierFlags = []) {
+func send(_ kind: NSEvent.EventType, _ panel: NSWindow, _ point: CGPoint, flags: NSEvent.ModifierFlags = [], at time: Double? = nil) {
     let local = panel.convertPoint(fromScreen: point)
     let event = NSEvent.mouseEvent(
-        with: kind, location: local, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+        with: kind, location: local, modifierFlags: flags, timestamp: time ?? ProcessInfo.processInfo.systemUptime,
         windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+    TileView.told = point
+    defer { TileView.told = nil }
     panel.sendEvent(event)
 }
 
@@ -101,7 +106,7 @@ func click(_ tile: Tile, _ point: CGPoint? = nil) async {
     await click(tile.panel, point ?? tile.rect.rect.middle)
 }
 
-func click(_ panel: NSPanel, _ p: CGPoint) async {
+func click(_ panel: NSWindow, _ p: CGPoint) async {
     send(.leftMouseDown, panel, p)
     await wait(0.05)
     send(.leftMouseUp, panel, p)
@@ -137,16 +142,18 @@ func drag(_ tile: Tile, from: CGPoint? = nil, by: CGVector, steps: Int = 24, pau
     await drag(tile.panel, from: from ?? tile.rect.rect.middle, by: by, steps: steps, pause: pause, flags: flags)
 }
 
-func drag(_ panel: NSPanel, from a: CGPoint, by: CGVector, steps: Int = 24, pause: Double = 0, flags: NSEvent.ModifierFlags = []) async {
-    send(.leftMouseDown, panel, a)
+/// As fast as meant, however busy the Mac is.
+func drag(_ panel: NSWindow, from a: CGPoint, by: CGVector, steps: Int = 24, pause: Double = 0, flags: NSEvent.ModifierFlags = []) async {
+    let began = ProcessInfo.processInfo.systemUptime, time = { (i: Int) in began + Double(i) / 120 }
+    send(.leftMouseDown, panel, a, at: began)
     var p = a
     for i in 1...steps {
         p = CGPoint(x: a.x + by.dx * Double(i) / Double(steps), y: a.y + by.dy * Double(i) / Double(steps))
-        send(.leftMouseDragged, panel, p)
+        send(.leftMouseDragged, panel, p, at: time(i))
         await wait(1.0 / 120)
     }
     await wait(pause)
-    send(.leftMouseUp, panel, p, flags: flags)
+    send(.leftMouseUp, panel, p, flags: flags, at: time(steps + 1) + pause)
 }
 
 /// `peek nsh test <name>` in the toy project.
@@ -167,6 +174,17 @@ func start(_ line: [String]) -> Process {
     return p
 }
 
+/// The same, and what it says.
+func ask(_ line: String...) -> (run: Process, said: () -> String) {
+    let p = Process(), file = FileManager.default.temporaryDirectory.appending(path: "peek-said-\(UUID().uuidString)")
+    FileManager.default.createFile(atPath: file.path, contents: nil)
+    let out = try? FileHandle(forWritingTo: file)
+    (p.executableURL, p.arguments, p.currentDirectoryURL) = (URL(filePath: command), line, URL(filePath: toy))
+    (p.standardOutput, p.standardError) = (out, out)
+    try? p.run()
+    return (p, { (try? String(contentsOf: file, encoding: .utf8)) ?? "" })
+}
+
 extension CGRect {
     var middle: CGPoint { CGPoint(x: midX, y: midY) }
 }
@@ -181,7 +199,7 @@ let defaults = UserDefaults(suiteName: "peek.e2e.\(getpid())")!
 /// Not what others do at the moment on the devices there are.
 let tools: [DeviceTool] = switch only {
 case "device": [Argent()]
-case "pages", "replay": [Pages()]
+case "pages", "replay", "shots": [Pages()]
 case "devices": Peek.allTools
 // With PEEK_EGO, the ego lite of that name; or a stand-in for its command.
 case "spaces": [ProcessInfo.processInfo.environment["PEEK_EGO"].map { Ego(bundle: $0) } ?? Ego(tool: URL(filePath: toy + "/ego.mjs"))]

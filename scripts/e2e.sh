@@ -18,8 +18,14 @@ run() {
     PEEK_DIR=$(mktemp -d /tmp/pk.XXXXXX) ARGENT_HOME_DIR=$argent "$binary" "$command" "$PWD/app/E2E/toy" "$PWD/build/e2e" "$1" > "build/e2e/$1.txt" 2>&1
 }
 [ $# = 1 ] && export PEEK_LIVE=1
-scenarios=${*:-one many failure recorded device pages spaces several replay left-held}
-for scenario in $scenarios; do run "$scenario" & done
+scenarios=${*:-one many failure recorded device pages spaces several replay asleep history agents left-held}
+# Six at a time: more hold each other up, and miss what they wait for.
+n=0
+for scenario in $scenarios; do
+    run "$scenario" &
+    n=$((n + 1))
+    [ $((n % 6)) = 0 ] && wait
+done
 wait
 bad=0
 for scenario in $scenarios; do

@@ -2,7 +2,7 @@
 
 # Peek
 
-[简体中文](README.zh-CN.md)
+[Website](https://peek.dinoai.fun) · [简体中文](README.zh-CN.md)
 
 Watch UI tests run without being interrupted by them.
 
@@ -47,16 +47,43 @@ Click a device to take it in your own hands, large, without Device Hub: the mous
 
 While an app is in front the test waits, so the two of you don't click at once; ▶ beside the button lets it go on all the same. What Argent's own tests do on a device can't be held.
 
-A passed test gets a check mark and goes away. A failed one stays, and says why, until you click it or run the test again. If you had the app in your hands before, it is orange: that may be why.
+A passed test gets a check mark and goes away. A failed one stays, and says why, until you close it or run the test again; a click opens its recording. If you had the app in your hands before, it is orange: that may be why.
 
-### Watch it again
+### Find out what went wrong
 
-Runs started with `peek` are recorded, a few pictures a second. The round button on a failed one plays it back, and the menu bar has the recent ones.
+Runs started with `peek` are recorded, a few pictures a second. Click a failed one, or choose **Test Recordings** in the menu bar: every test is a card, by project, with those still failing first. Move the mouse across a card to go through its run; click it to look closer.
 
-- **What changed?** Beside the last run that passed, from the moment the two part, with what differs marked.
-- **Take it along.** The button at the right puts a short video on the clipboard, or drag it out. What stood still is cut short, and what was held is left out.
+- **Where it broke.** A test opens at the picture it failed on, with the reason and the line of code beside it; a click opens that line in your editor. Below are the pictures in which something changed.
+- **What changed.** Beside the last run that passed, from the moment the two part, with what differs marked.
+- **Draw on it.** With the pen, an arrow or a box, or click with Aa and write, right on any picture. Drag what is there to move it. ⌘C copies the picture with all of it, to paste wherever you talk to your agent (⌃V in Claude Code).
+- **Hand it all over.** ⌘⏎ copies words instead: where the picture is, the reason, the code and the command to run it again.
+- **Run it again**, in the background, and see it beside the run before.
+- **Take it along**, as a picture or a short video. What stood still is cut short, and what was held is left out.
 
-Records stay on this Mac, in `~/.peek/records`, readable by you alone: of each test the last two that passed and the last that failed, for two weeks at most. The menu bar turns them off.
+| Key | |
+|---|---|
+| ← → | The picture before, or after |
+| ↑ ↓ | The test before, or after |
+| Space | Play |
+| Esc | Back to all tests |
+| ⌘C | Copy the picture |
+| ⌫, ⌘Z | Delete what was drawn last, or else the run; and bring back |
+
+### Agents
+
+An agent that runs its tests with `peek` sees them too. A run that fails ends with a few lines that name pictures: how it looked then, and how it looked at that point when it last passed.
+
+```sh
+peek show                                    # the tests recorded in this project
+peek show form                               # one of them: why it failed, and its key pictures on one sheet
+peek review form -m "Is the spacing right?"  # asks you, and waits for your answer
+```
+
+A review comes up in the corner of the screen, with the question. Click it, draw on the picture if something is wrong, and press ⌘⏎: the agent has your answer, with nothing to copy and paste. The command waits as long as you take.
+
+**Teach agents to use Peek**, in Settings, installs a skill for Claude Code, Codex and Cursor; so does `peek skill --install`.
+
+Recordings stay on this Mac, in `~/.peek/records`, readable by you alone: the last 20 runs of each test, for two weeks and up to 2 GB, unless Settings say otherwise. Each becomes a video of a few hundred KB to a few MB.
 
 Tests started with `peek`, and devices, need no permission. Watching other apps needs the one to record the screen.
 
