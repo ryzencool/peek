@@ -63,8 +63,12 @@ static void tell(NSDictionary *message) {
 // Its windows a person would see, the front one first.
 static NSArray<NSWindow *> *windows(void) {
     NSMutableArray *found = [NSMutableArray array];
-    for (NSWindow *w in NSApp.orderedWindows)
+    // Not `orderedWindows`, which leaves panels out: an overlay opened from
+    // another would count as the one behind.
+    for (NSNumber *number in [NSWindow windowNumbersWithOptions:0]) {
+        NSWindow *w = [NSApp windowWithWindowNumber:number.integerValue];
         if (w.isVisible && w.frame.size.width > 1) [found addObject:w];
+    }
     for (NSWindow *w in NSApp.windows)
         if (w.isVisible && w.frame.size.width > 1 && ![found containsObject:w]) [found addObject:w];
     return found;
@@ -99,7 +103,9 @@ static void front(void) {
             gReplaced[i] = method_setImplementation(placing(i), gOriginal[i]);
         if (gPolicy == NSApplicationActivationPolicyProhibited)
             [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
-        for (NSWindow *w in windows()) w.level = shown_level(w.level);
+        // A window comes to the front of the level it is given: the hindmost
+        // one first, or they would end up the other way round.
+        for (NSWindow *w in windows().reverseObjectEnumerator) w.level = shown_level(w.level);
     }
     if (!gStay) {
         [NSApp activateIgnoringOtherApps:YES];
